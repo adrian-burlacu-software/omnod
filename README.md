@@ -44,8 +44,8 @@ Phone browser                      Arch Linux (this phone, or a machine you reac
 +--------------------------+       +------------------------------------+
 | Omnod UI                 |       | Omnod server                       |
 |  - CodeMirror 6 viewer   |  <--> |  - project files                   |
-|  - diff review           | HTTP, |  - drives the agent (Claude Code,  |
-|  - prompt, voice, sheets |   WS  |    headless or Agent SDK)          |
+|  - diff review           | HTTP, |  - runs your own Claude Code in a  |
+|  - prompt, voice, sheets |   WS  |    terminal it shows on the phone  |
 +--------------------------+       |  - optional language servers (LSP) |
                                    +------------------------------------+
 ```
@@ -59,8 +59,13 @@ Phone browser                      Arch Linux (this phone, or a machine you reac
   opens it like an app.
 - **[CodeMirror 6](https://codemirror.net/)** for reading and editing, and its
   merge view for reviewing diffs. It's light and built with mobile in mind.
-- **A small local server** that serves the project and drives the agent,
-  streaming its progress and permission requests to the UI.
+- **Your own Claude Code, made touch-friendly.** Omnod doesn't embed an agent
+  or handle any login. It starts the real `claude` program, signed in with
+  your own account, in a terminal it shows in the browser, and adds a touch
+  layer on top: a prompt box with voice, big buttons for Claude Code's
+  questions and permission prompts, and diff review from `git diff`.
+- **A small local server** (Node.js and TypeScript) that serves the UI and the
+  project files, and runs that terminal.
 - **Language servers are optional.** Errors and go-to-definition are nice to
   have, but the agent does the heavy lifting.
 
@@ -103,7 +108,8 @@ yay -S omnod
 ```
 
 It will need [Claude Code](https://claude.com/claude-code) installed and signed
-in.
+in with your own account. Omnod never sees your login: Claude Code's usage
+counts against your Claude plan exactly as it would in a normal terminal.
 
 ## License
 
