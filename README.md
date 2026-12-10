@@ -12,7 +12,7 @@ asking, you can do that too.
 
 ## Why
 
-Most code is now written by agents like [Claude Code](https://claude.com/claude-code).
+Most code is now written by coding agents like Claude Code, Codex or Gemini CLI.
 What's left for the person is reading, reviewing and steering, and those work
 fine on a phone. Typing hundreds of lines on a phone keyboard doesn't.
 
@@ -44,7 +44,7 @@ Phone browser                      Arch Linux (this phone, or a machine you reac
 +--------------------------+       +------------------------------------+
 | Omnod UI                 |       | Omnod server                       |
 |  - CodeMirror 6 viewer   |  <--> |  - project files                   |
-|  - diff review           | HTTP, |  - runs your own Claude Code in a  |
+|  - diff review           | HTTP, |  - runs your own coding agent in a |
 |  - prompt, voice, sheets |   WS  |    terminal it shows on the phone  |
 +--------------------------+       |  - optional language servers (LSP) |
                                    +------------------------------------+
@@ -59,11 +59,16 @@ Phone browser                      Arch Linux (this phone, or a machine you reac
   opens it like an app.
 - **[CodeMirror 6](https://codemirror.net/)** for reading and editing, and its
   merge view for reviewing diffs. It's light and built with mobile in mind.
-- **Your own Claude Code, made touch-friendly.** Omnod doesn't embed an agent
-  or handle any login. It starts the real `claude` program, signed in with
-  your own account, in a terminal it shows in the browser, and adds a touch
-  layer on top: a prompt box with voice, big buttons for Claude Code's
-  questions and permission prompts, and diff review from `git diff`.
+- **Any coding agent, made touch-friendly.** Omnod doesn't embed an agent or
+  handle any login. It starts the agent you already use (Claude Code, Codex,
+  Gemini CLI, opencode, Copilot CLI...), signed in with your own account, in a
+  terminal it shows in the browser, and adds a touch layer on top: a prompt
+  box with voice, big buttons for the agent's questions and permission
+  prompts, and diff review from `git diff`.
+- **Small adapters per agent.** Recognizing an agent's questions and
+  permission prompts is the only agent-specific part. Claude Code comes
+  first; any agent without an adapter still works as a plain terminal with
+  the prompt box and diff review.
 - **A small local server** (Node.js and TypeScript) that serves the UI and the
   project files, and runs that terminal.
 - **Language servers are optional.** Errors and go-to-definition are nice to
@@ -73,7 +78,7 @@ Phone browser                      Arch Linux (this phone, or a machine you reac
 
 Omnod grew out of [Omnihome](https://github.com/adrian-burlacu-software/omnihome),
 which runs a full [Omarchy](https://omarchy.org) (Arch Linux) desktop as an
-Android phone's home screen. With Claude Code running on the phone itself,
+Android phone's home screen. With coding agents running on the phone itself,
 reviewing and steering the agent from the phone turned out to be the real use
 case. Omnod is the tool shaped for that.
 
@@ -107,9 +112,10 @@ Omnod will be packaged for Arch Linux and published on the
 yay -S omnod
 ```
 
-It will need [Claude Code](https://claude.com/claude-code) installed and signed
-in with your own account. Omnod never sees your login: Claude Code's usage
-counts against your Claude plan exactly as it would in a normal terminal.
+It will need at least one coding agent installed and signed in with your own
+account, such as [Claude Code](https://claude.com/claude-code), Codex or Gemini
+CLI. Omnod never sees your login: the agent's usage counts against your own
+plan exactly as it would in a normal terminal.
 
 ## License
 
