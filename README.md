@@ -2,9 +2,10 @@
 
 **Review and steer your coding agent from your phone, with a thumb.**
 
-Omnod is a touch-first cockpit for AI-written code. You tell the agent what you
-want, watch it work, read what it changed, and nod the good changes through.
-When fixing a line yourself is quicker than asking, you can do that too.
+Omnod is a touch-first cockpit for AI-written code, made as an **Arch Linux
+app**. You tell the agent what you want, watch it work, read what it changed,
+and nod the good changes through. When fixing a line yourself is quicker than
+asking, you can do that too.
 
 > **Status: idea stage.** There is no code yet. This repository holds the plan.
 > Ideas and feedback are welcome in [issues](../../issues).
@@ -39,7 +40,7 @@ and pinch to zoom.
 ## How it will work
 
 ```
-Phone browser                      Linux (this phone, or a machine you reach)
+Phone browser                      Arch Linux (this phone, or a machine you reach)
 +--------------------------+       +------------------------------------+
 | Omnod UI                 |       | Omnod server                       |
 |  - CodeMirror 6 viewer   |  <--> |  - project files                   |
@@ -49,9 +50,13 @@ Phone browser                      Linux (this phone, or a machine you reach)
                                    +------------------------------------+
 ```
 
-- **A web app opened in the phone's browser**, so Android's own keyboard,
-  dictation, autocorrect and selection handles just work. It also gets a
-  launcher entry, so it opens like an app.
+- **An Arch Linux app.** The server, the agent and the launcher entry run on
+  Arch Linux, on `x86_64` and `aarch64`: the Arch guest on an
+  [Omnihome](https://github.com/adrian-burlacu-software/omnihome) phone, an
+  [Omarchy](https://omarchy.org) laptop, or any Arch machine.
+- **Its interface opens in a browser**, so on a phone Android's own keyboard,
+  dictation, autocorrect and selection handles just work. The launcher entry
+  opens it like an app.
 - **[CodeMirror 6](https://codemirror.net/)** for reading and editing, and its
   merge view for reviewing diffs. It's light and built with mobile in mind.
 - **A small local server** that serves the project and drives the agent,
@@ -67,9 +72,10 @@ Android phone's home screen. With Claude Code running on the phone itself,
 reviewing and steering the agent from the phone turned out to be the real use
 case. Omnod is the tool shaped for that.
 
-It's meant to feel at home on Omnihome and Omarchy, following the Omarchy theme
-colors, but nothing ties it to them. Any phone browser that can reach the
-server will do.
+It's built for Arch Linux and meant to feel at home on Omnihome and Omarchy,
+following the Omarchy theme colors. Since the interface is a web page, you can
+also use it from any phone browser that can reach an Omnod server, for example
+one running on your Arch laptop.
 
 **Why "Omnod":** you *nod* the agent's work through, and the *Om-* places it in
 the family alongside Omarchy, Omnihome and friends.
@@ -86,6 +92,18 @@ The smallest version worth using:
 
 Everything else (language servers, git sheets, themes, multiple agents) comes
 after that loop feels good with one thumb.
+
+## Install (planned)
+
+Omnod will be packaged for Arch Linux and published on the
+[AUR](https://aur.archlinux.org/) as `omnod`:
+
+```sh
+yay -S omnod
+```
+
+It will need [Claude Code](https://claude.com/claude-code) installed and signed
+in.
 
 ## License
 
