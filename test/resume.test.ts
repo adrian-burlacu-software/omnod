@@ -106,7 +106,7 @@ describe('ClaudeSession resume', () => {
 describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   it('records a session, auto-resumes it with its saved chat after a restart', async () => {
     const p = project()
-    expect(openProject(p)).toBeNull()
+    expect(await openProject(p)).toBeNull()
     const s = currentSession()!
     s.prompt('banana\nsecond line')
     await until(() => !s.busy && sessionList().length === 1)
@@ -116,7 +116,7 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
     await until(() => loadTranscript(e!.id).some(i => i.k === 'agent'))
 
     stopAll() // "restart": nothing in memory
-    expect(openProject(p)).toBeNull()
+    expect(await openProject(p)).toBeNull()
     const r = currentSession()!
     expect(r.resumeId).toBe(e!.id)
     expect(r.items.map(i => i.k)).toEqual(['user', 'agent'])
@@ -132,7 +132,7 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   it('auto-resume of a gone session says so and starts fresh; the entry is marked gone', async () => {
     const p = project()
     recordSession(p, { id: 'vanished', started: 1, lastActive: 1, label: 'old' })
-    expect(openProject(p)).toBeNull()
+    expect(await openProject(p)).toBeNull()
     await until(() => currentSession()?.resumeId === undefined && !!currentSession()?.alive)
     const s = currentSession()!
     expect(s.items.map(i => (i as any).text)).toEqual([GONE_TEXT])
@@ -145,7 +145,7 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
 
   it('resume and new session are refused while busy, then work when idle', async () => {
     const p = project()
-    openProject(p)
+    await openProject(p)
     const a = currentSession()!
     a.prompt('first one')
     await until(() => !a.busy && sessionList().length === 1)
@@ -177,13 +177,13 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
 
   it('review 1: a resumed session whose reply mentions "No conversation found" stays good', async () => {
     const p = project()
-    openProject(p)
+    await openProject(p)
     const a = currentSession()!
     a.prompt('first one')
     await until(() => !a.busy && sessionList().length === 1)
     const id = a.sessionId!
     stopAll()
-    openProject(p)
+    await openProject(p)
     const r = currentSession()!
     await until(() => !r.starting)
     r.prompt('noconv')
@@ -199,14 +199,14 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   it('review 2: viewing or stopping a session does not make it the newest', async () => {
     const p = project()
     recordSession(p, { id: 'other', started: 1, lastActive: 1, label: 'other' })
-    openProject(p) // resumes "other": the fake does not know it, so it is gone and a fresh one starts
+    await openProject(p) // resumes "other": the fake does not know it, so it is gone and a fresh one starts
     await until(() => !!currentSession()?.alive && !currentSession()!.resumeId)
     const a = currentSession()!
     a.prompt('first one')
     await until(() => !a.busy && sessionList().length === 2)
     const before = loadSessions(p).find(e => e.id === a.sessionId)!.lastActive
     stopAll()
-    openProject(p)
+    await openProject(p)
     const r = currentSession()!
     await until(() => !r.starting)
     stopAll()
@@ -216,7 +216,7 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
 
   it('review 3: Start again after a crash resumes the same session with its chat', async () => {
     const p = project()
-    openProject(p)
+    await openProject(p)
     const a = currentSession()!
     a.prompt('banana')
     await until(() => !a.busy && sessionList().length === 1)
@@ -235,7 +235,7 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
 
   it('review 6: a new id mid-run is a new entry that starts at that prompt', async () => {
     const p = project()
-    openProject(p)
+    await openProject(p)
     const a = currentSession()!
     a.prompt('banana')
     await until(() => !a.busy && sessionList().length === 1)
@@ -251,7 +251,7 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   })
 
   it('review 9: no transcript file for a session that never got into the list', async () => {
-    openProject(project())
+    await openProject(project())
     const a = currentSession()!
     a.prompt('question please') // the fake reports no id for this turn
     await until(() => a.cards.length > 0)
@@ -269,7 +269,7 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
     const out = join(mkdtempSync(join(tmpdir(), 'omnod-args-')), 'args.json')
     process.env.FAKE_CLAUDE_ARGS_OUT = out
     try {
-      openProject(p)
+      await openProject(p)
       const s = currentSession()!
       await until(() => s.models.length > 0)
       s.setModel('haiku')
@@ -298,7 +298,7 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
   })
 
   it('review 7: picking the default model saves no model; an unsafe saved model is ignored', async () => {
-    openProject(project())
+    await openProject(project())
     const s = currentSession()!
     await until(() => s.models.length > 0)
     s.setModel('haiku')
@@ -315,7 +315,7 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
 
   it('an unoffered saved mode falls back to auto; a model the agent dropped is forgotten', async () => {
     saveAgentSettings('claude', { mode: 'bypassPermissions', model: 'gone-model' })
-    openProject(project())
+    await openProject(project())
     const s = currentSession()!
     expect(s.mode).toBe('auto')
     await until(() => s.models.length > 0)

@@ -102,6 +102,8 @@ interface State {
   undo: { token: string, what: string, n: number } | null
   /** a short line about the last nod or undo ("The file changed. Here is the new diff.") */
   nodNote: { text: string, n: number } | null
+  /** why the project picker's New project was refused, shown under its name field; `n` changes each time */
+  createError: { text: string, n: number } | null
 }
 
 const state = reactive<State>({
@@ -127,6 +129,7 @@ const state = reactive<State>({
   diffRebuild: 0,
   undo: null,
   nodNote: null,
+  createError: null,
 })
 
 /** How long the Undo notice stays (Q1a: about 8 s; the server keeps the copy a little longer). */
@@ -206,6 +209,8 @@ function onMessage(raw: string) {
       state.helloCount++
       state.agent = m.agent
       state.project = m.project
+      // A project opened: an old New project refusal must not come back with the picker.
+      if (m.project) state.createError = null
       setItems(m.items || [])
       state.cards = m.cards || []
       state.busy = !!m.busy
@@ -262,7 +267,16 @@ function onMessage(raw: string) {
       state.notice = m.text
       say(m.text)
       break
+    case 'notice':
+      // E02-REQ-12: "Set up git in <name> (no remote)", in the same quiet line as the nods' notes.
+      if (typeof m.text === 'string' && m.text) showNodNote(m.text)
+      break
     case 'error':
+      if (m.refused === 'create') {
+        state.createError = { text: m.message, n: (state.createError?.n ?? 0) + 1 }
+        say(m.message)
+        break
+      }
       if (m.refused === 'prompt' && lastPrompt) {
         state.restore = { n: (state.restore?.n ?? 0) + 1, ...lastPrompt }
         lastPrompt = null
@@ -375,6 +389,9 @@ export function useOmnod() {
     setAllowAll: (on: boolean) => send({ t: 'allow_all', on }),
     stop: () => send({ t: 'stop' }),
     open: (path: string) => send({ t: 'open', path }),
+    /** E02-REQ-11: a new folder in the projects root, with git, opened; a refusal lands in `createError`. */
+    createProject: (name: string) => { state.createError = null; return send({ t: 'create_project', name }) },
+    clearCreateError: () => { state.createError = null },
     allow: (id: string) => send({ t: 'allow', id }),
     deny: (id: string) => send({ t: 'deny', id }),
     answer: (id: string, answers: Record<string, string>) => send({ t: 'answer', id, answers }),

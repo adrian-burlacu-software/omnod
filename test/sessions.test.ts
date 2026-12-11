@@ -23,11 +23,11 @@ describe('agent discovery', () => {
 })
 
 describe('openProject', () => {
-  it('refuses a folder that does not exist', () => {
-    expect(openProject('/nope/does/not/exist')).toBe('That folder does not exist.')
+  it('refuses a folder that does not exist', async () => {
+    expect(await openProject('/nope/does/not/exist')).toBe('That folder does not exist.')
   })
-  it('refuses an empty path', () => {
-    expect(openProject('  ')).toBe('Pick a folder.')
+  it('refuses an empty path', async () => {
+    expect(await openProject('  ')).toBe('Pick a folder.')
   })
 })
 
@@ -37,7 +37,7 @@ describe('switching projects (INV-1)', () => {
     const root = mkdtempSync(join(tmpdir(), 'omnod-switch-'))
     const a = join(root, 'alpha'), b = join(root, 'beta')
     mkdirSync(a); mkdirSync(b)
-    expect(openProject(a)).toBeNull()
+    expect(await openProject(a)).toBeNull()
     const s = currentSession()!
     s.prompt('write hello.txt')
     const end = Date.now() + 8000
@@ -45,7 +45,7 @@ describe('switching projects (INV-1)', () => {
       if (Date.now() > end) throw new Error('no card')
       await new Promise(r => setTimeout(r, 10))
     }
-    expect(openProject(b)).toBe('Claude is still working in alpha. Answer it or wait, then switch.')
+    expect(await openProject(b)).toBe('Claude is still working in alpha. Answer it or wait, then switch.')
     expect(currentSession()).toBe(s)
     expect(s.cards).toHaveLength(1)
   })

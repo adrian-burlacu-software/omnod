@@ -1,9 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { AgentState } from '~/composables/useOmnod'
 
-const props = defineProps<{ agent: AgentState, current: string | null, notice: string, connected: boolean }>()
-const emit = defineEmits<{ pick: [path: string], recheck: [] }>()
+const props = defineProps<{ agent: AgentState, current: string | null, notice: string, connected: boolean, createError: string }>()
+const emit = defineEmits<{ pick: [path: string], recheck: [], create: [name: string], editName: [] }>()
+
+// E02-REQ-11: New project. The server checks the name; its refusal shows under the field.
+const newName = ref('')
+const creating = ref(false)
+watch(() => props.createError, () => { creating.value = false })
+watch(() => props.connected, (c) => { if (!c) creating.value = false })
+function create() {
+  const name = newName.value.trim()
+  if (!name || creating.value || !props.connected) return
+  creating.value = true
+  emit('create', name)
+}
+function onInput() {
+  if (props.createError) emit('editName')
+}
 
 const root = ref('')
 const projects = ref<{ name: string, path: string }[]>([])
@@ -47,6 +62,29 @@ const status = computed(() => {
     </div>
     <p v-if="notice" class="notice" role="alert">{{ notice }}</p>
     <p v-if="root" class="root">{{ root }}</p>
+    <form class="new-project" aria-label="New project" @submit.prevent="create">
+      <label for="new-project-name" class="new-label">New project</label>
+      <div class="new-row">
+        <input
+          id="new-project-name"
+          v-model="newName"
+          class="field"
+          type="text"
+          name="name"
+          maxlength="64"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          enterkeyhint="go"
+          placeholder="name"
+          :aria-invalid="createError ? 'true' : undefined"
+          :aria-describedby="createError ? 'new-project-error' : undefined"
+          @input="onInput"
+        >
+        <button class="btn primary" type="submit" :disabled="!connected || creating || !newName.trim()">Create</button>
+      </div>
+      <p v-if="createError" id="new-project-error" class="notice new-error" role="alert">{{ createError }}</p>
+    </form>
     <p v-if="loading" class="status-line wait">Loading folders…</p>
     <p v-else-if="failed" class="notice">The folder list could not be loaded. <button class="btn" @click="load">Try again</button></p>
     <p v-else-if="!projects.length" class="status-line wait">No folders here.</p>

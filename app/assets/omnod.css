@@ -319,6 +319,12 @@ button:disabled { cursor: default; opacity: 0.55; }
 }
 .plist button[aria-current="true"] { color: var(--accent); }
 .notice { color: var(--status-remove); }
+.new-project { display: flex; flex-direction: column; gap: var(--s1); }
+.new-label { color: var(--ink-strong); font: 0.875rem/1.4 var(--font-mono); }
+.new-row { display: flex; gap: var(--s2); }
+.new-row .field { flex: 1 1 auto; min-width: 0; min-height: var(--touch); font-family: var(--font-mono); }
+.new-row .btn { flex: 0 0 auto; }
+.new-error { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

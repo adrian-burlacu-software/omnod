@@ -1,18 +1,7 @@
-// Lists the subfolders of the projects root: OMNOD_PROJECTS, else ~/code, else ~.
+// Lists the subfolders of the projects root (projects.ts: OMNOD_PROJECTS, else ~/code, else ~).
 import { readdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-
-function projectsRoot(env: NodeJS.ProcessEnv = process.env): string {
-  const candidates = [env.OMNOD_PROJECTS && expandPath(env.OMNOD_PROJECTS), join(homedir(), 'code'), homedir()]
-  for (const c of candidates) {
-    if (!c) continue
-    try {
-      if (statSync(c).isDirectory()) return c
-    } catch { /* try the next one */ }
-  }
-  return homedir()
-}
+import { projectsRoot } from '../utils/projects'
 
 export default defineEventHandler(() => {
   const root = projectsRoot()

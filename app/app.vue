@@ -236,8 +236,11 @@ function onGo(v: Go) {
       :current="s.project?.path ?? null"
       :notice="s.notice"
       :connected="s.connected"
+      :create-error="s.createError?.text ?? ''"
       @pick="pick"
       @recheck="omnod.recheck()"
+      @create="name => { omnod.clearNotice(); omnod.createProject(name) }"
+      @edit-name="omnod.clearCreateError()"
     />
     <SessionList
       v-else-if="view === 'sessions'"

@@ -1,11 +1,11 @@
 // One live session per project folder, in memory. The alpha shows one agent: the current project's.
-import { statSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, resolve } from 'node:path'
+import { realpathSync, rmSync, statSync } from 'node:fs'
+import { basename } from 'node:path'
 import { findClaude, probeAgent, type AgentState } from './claude'
 import { ClaudeSession, isMode, newId, validModel, restoreItems, type Item, type Wire } from './session'
 import { hub } from './hub'
 import { changeWatcher, type ChangedFile } from './changes'
+import { createProject, ensureGit, expandPath } from './projects'
 import { loadAgentSettings, loadSessions, loadTranscript, markGone, recordSession, saveAgentSettings, saveTranscript, touch, type SessionEntry } from './store'
 
 /** The one agent of the alpha; settings are kept per agent. */
@@ -214,14 +214,29 @@ function spawnFor(cwd: string, old?: ClaudeSession) {
   return last ? spawnResumed(cwd, last.id) : spawnSession(cwd)
 }
 
-export function expandPath(p: string) {
-  if (p === '~') return homedir()
-  if (p.startsWith('~/')) return resolve(homedir(), p.slice(2))
-  return resolve(p)
+/** INV-1: switching away from `cwd`'s project would hide a permission card the agent is waiting on. */
+function switchRefusal(cwd: string | null): string | null {
+  const prev = currentSession()
+  if (prev && prev.cwd !== cwd && prev.alive && (prev.busy || prev.cards.length > 0)) return `Claude is still working in ${prev.name}. Answer it or wait, then switch.`
+  return null
+}
+
+/**
+ * E02-REQ-11: New project. Refused before anything is created while Claude works or waits; a
+ * folder made here whose open is refused anyway is removed again, so a retry is not "already exists".
+ */
+export async function createAndOpenProject(name: unknown): Promise<string | null> {
+  const busy = switchRefusal(null)
+  if (busy) return busy
+  const made = await createProject(name)
+  if ('error' in made) return made.error
+  const err = await openProject(made.path)
+  if (err) { try { rmSync(made.path, { recursive: true, force: true }) } catch { /* left behind */ } }
+  return err
 }
 
 /** Opens a folder as the current project and spawns its session. Returns a plain error message on failure. */
-export function openProject(rawPath: unknown): string | null {
+export async function openProject(rawPath: unknown): Promise<string | null> {
   if (typeof rawPath !== 'string' || !rawPath.trim()) return 'Pick a folder.'
   let cwd: string
   try {
@@ -230,10 +245,18 @@ export function openProject(rawPath: unknown): string | null {
   } catch {
     return 'That folder does not exist.'
   }
+  const busy = switchRefusal(cwd)
+  if (busy) return busy
+  // E02-REQ-12: git is set up before the watcher starts, so its first look already sees a repository.
+  const setup = await ensureGit(cwd)
+  // The agent may have started working while git ran; git set up still says so.
+  const busyNow = switchRefusal(cwd)
+  if (busyNow) {
+    if (setup) hub.broadcast({ t: 'notice', text: setup.notice })
+    return busyNow
+  }
   const prev = currentSession()
   if (prev && prev.cwd !== cwd && prev.alive) {
-    // INV-1: switching away would hide a permission card the agent is waiting on.
-    if (prev.busy || prev.cards.length > 0) return `Claude is still working in ${prev.name}. Answer it or wait, then switch.`
     prev.stop()
     sessions.delete(prev.cwd)
   }
@@ -245,6 +268,7 @@ export function openProject(rawPath: unknown): string | null {
     if (agent !== 'not-found' && agent !== 'signed-out') spawnFor(cwd, existing)
   }
   hub.broadcast(helloMessage())
+  if (setup) hub.broadcast({ t: 'notice', text: setup.notice })
   return null
 }
 

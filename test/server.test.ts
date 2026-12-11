@@ -350,4 +350,38 @@ describe.runIf(BUILT)('built server', () => {
     expect(readFileSync(join(proj, 'a.ts'), 'utf8')).toBe('agent wrote this\n')
     c.ws.close()
   })
+  it('creates a project from the phone: git, opened, no changes; a bad or taken name is refused (E02-REQ-11)', async () => {
+    const c = client()
+    await c.opened
+    await c.waitFor(m => m.t === 'hello')
+    c.send({ t: 'create_project', name: '../x' })
+    expect(await c.waitFor(m => m.t === 'error')).toMatchObject({ refused: 'create', message: expect.stringMatching(/^Use 1 to 64 letters/) })
+    expect(existsSync(join(projects, '..', 'x'))).toBe(false)
+
+    c.send({ t: 'create_project', name: 'fresh' })
+    const h = await c.waitFor(m => m.t === 'hello' && m.project?.name === 'fresh')
+    expect(h.project.path).toBe(join(projects, 'fresh'))
+    expect(existsSync(join(projects, 'fresh', '.git'))).toBe(true)
+    expect(spawnSync('git', ['remote'], { cwd: join(projects, 'fresh'), encoding: 'utf8' }).stdout).toBe('')
+    await c.waitFor(m => m.t === 'changes' && m.repo === true && m.files.length === 0)
+    expect(c.got.some(m => m.t === 'notice')).toBe(false)
+
+    c.send({ t: 'create_project', name: 'fresh' })
+    expect(await c.waitFor(m => m.t === 'error')).toMatchObject({ refused: 'create', message: 'A project named fresh already exists' })
+    c.ws.close()
+  })
+
+  it('sets up git by itself in a plain folder with files, and says so (E02-REQ-12)', async () => {
+    const proj = join(projects, 'plain')
+    mkdirSync(proj)
+    writeFileSync(join(proj, 'notes.txt'), 'hi\n')
+    const c = client()
+    await c.opened
+    await c.waitFor(m => m.t === 'hello')
+    c.send({ t: 'open', path: proj })
+    await c.waitFor(m => m.t === 'hello' && m.project?.name === 'plain')
+    expect(await c.waitFor(m => m.t === 'notice')).toEqual({ t: 'notice', text: 'Set up git in plain (no remote)' })
+    await c.waitFor(m => m.t === 'changes' && m.repo === true && m.files.length === 0)
+    c.ws.close()
+  })
 })

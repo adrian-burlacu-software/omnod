@@ -60,8 +60,15 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
 
   switch (m.t) {
     case 'open': {
-      const err = openProject(m.path)
+      const err = await openProject(m.path)
       if (err) fail(err)
+      break
+    }
+    case 'create_project': {
+      // E02-REQ-11: a new folder in the projects root with git set up, then opened. A refusal is
+      // tagged so the phone shows it under the name field.
+      const err = await createAndOpenProject(m.name)
+      if (err) hub.send(peer, { t: 'error', message: err, refused: 'create' })
       break
     }
     case 'prompt': {

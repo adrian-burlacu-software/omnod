@@ -13,6 +13,7 @@ companions:
   - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 after: [epic-ask-and-watch]
 refined: true
+status: done
 risk: medium
 ---
 

@@ -48,7 +48,7 @@ export async function git(cwd: string, args: string[], timeoutMs = 10000): Promi
  * (`hash-object -w --stdin`, `update-index`, `add`, `restore`). Resolves the exit code, stdout and
  * the start of stderr; code -1 when git could not run or timed out.
  */
-export function gitWrite(cwd: string, args: string[], o: { input?: Buffer | string, timeoutMs?: number } = {}): Promise<{ code: number, stdout: string, stderr: string }> {
+export function gitWrite(cwd: string, args: string[], o: { input?: Buffer | string, timeoutMs?: number, env?: NodeJS.ProcessEnv } = {}): Promise<{ code: number, stdout: string, stderr: string }> {
   const timeoutMs = o.timeoutMs ?? 15000
   return new Promise((done) => {
     const out: Buffer[] = []
@@ -63,7 +63,7 @@ export function gitWrite(cwd: string, args: string[], o: { input?: Buffer | stri
     }
     let child
     try {
-      child = spawn('git', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+      child = spawn('git', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...o.env } })
     } catch {
       return finish(-1)
     }

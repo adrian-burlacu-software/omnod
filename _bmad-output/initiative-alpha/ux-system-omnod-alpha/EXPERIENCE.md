@@ -22,6 +22,7 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state in words, mode, model, "allow all" switch and Stop. Four modes are offered: auto, ask, accept edits, plan; never bypass or don't-ask (the user, 2026-12-11). The model list is the agent's own. The last mode and model the agent confirmed are remembered per agent and every new or resumed session starts with them (auto and the agent's default until the user picks others); plan and allow all are never remembered (the user, 2026-12-11) |
 | **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes, any open file, Projects, Sessions or Settings, so the user never flicks through sheets to get somewhere |
 | **Sessions** (full screen, over chat) | — | ☰ Sessions; an empty chat lists them too | The project's sessions Omnod started, newest first, each with its first prompt and a relative time ("2 h ago"); "New session" at the top; a session the agent no longer has reads "This session can't be resumed". Switching is refused while Claude works or waits |
+| **Project picker** (full screen, over chat) | — | ☰ Projects; Chat opens on it with no project open | The folders in the projects root, and **New project**: a name field and Create (the keyboard's Enter creates too). Omnod makes the folder in the projects root, runs `git init` (no remote, no commit, no files of its own) and opens it, Chat ready. A refused name (the rule: 1 to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit; never an existing name) is explained in words under the field and nothing is created |
 | **Settings** (full screen, over chat) | — | ☰ Settings | Device settings such as "Keep screen on" (held only while Omnod is visible) |
 
 **Persistent chrome:**
@@ -59,6 +60,7 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | Agent not signed in | "Sign in with Claude Code itself"; nothing else (INV-6) |
 | No project open | Chat opens on the project picker |
 | No changes | Changes sheet: "No changes since the last review" |
+| Opened a folder without git | Git is set up by itself, no prompt: `git init`, and a folder that already has files gets everything staged once (`git add -A`, no commit), so only later changes show. A quiet notice reads "Set up git in <name> (no remote)". Never for a folder inside a repository, the home folder or the projects root. If git fails, "Not a git repository" stays and the notice gives git's reason |
 | Server unreachable | Connection bar, `reconnecting…`; the prompt bar is disabled until the server is back |
 | Resumed session gone | "This session can't be resumed" in place of the conversation |
 
