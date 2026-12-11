@@ -3,12 +3,22 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 type View = 'chat' | 'projects' | 'sessions' | 'settings'
-type Go = View | 'changes'
+type Go = View | 'changes' | 'files'
+type Overlay = 'projects' | 'sessions' | 'settings'
+/**
+ * The layers over chat, bottom first. Each has its own history entry, which carries the whole
+ * stack, so Android back and ‹ step back through exactly what was shown. A full-screen overlay is
+ * always alone; otherwise sheets (Changes, Files) and screens (a diff, the file view) stack: a
+ * sheet opens over the screen under it, and a screen opened from a sheet has the sheet under it.
+ */
+type Layer = { k: Overlay | 'changes' | 'files' } | { k: 'diff' | 'file', path: string }
 
 const omnod = useOmnod()
 const s = omnod.state
 
-const overlay = ref<null | 'projects' | 'sessions' | 'settings'>(null)
+const stack = ref<Layer[]>([])
+const isOverlay = (l: Layer | undefined): l is { k: Overlay } => !!l && (l.k === 'projects' || l.k === 'sessions' || l.k === 'settings')
+const overlay = computed<Overlay | null>(() => { const l = stack.value[0]; return isOverlay(l) ? l.k : null })
 useKeepAwake()
 useAppHeight()
 useChatScale()
@@ -24,43 +34,119 @@ const agentOpen = computed({
   set: (o: boolean) => { if (o) layer.value = 'agent'; else if (layer.value === 'agent') layer.value = null },
 })
 const view = computed<View>(() => overlay.value ?? (s.project ? 'chat' : 'projects'))
-// The Changes sheet over chat, and above it a file's diff at full width (Q1b). Each has a history
-// entry, so Android back and ‹ step from the diff to the list to chat.
-const sheet = ref(false)
-const menuView = computed<Go>(() => (!overlay.value && (sheet.value || s.diffPath) ? 'changes' : view.value))
-const changeCount = computed(() => s.changes?.repo ? s.changes.files.length : null)
-const diffFile = computed(() => s.changes?.files.find(f => f.path === s.diffPath) ?? null)
-/** History entries above chat: a full-screen view, or the sheet and maybe its diff. */
-const depth = () => (overlay.value ? 1 : 0) + (sheet.value ? 1 : 0) + (s.diffPath ? 1 : 0)
-/** Steps back to chat, then runs `then`. */
-function unwind(then?: () => void) {
-  const n = depth()
-  if (!n) { then?.(); return }
-  if (then) {
-    const after = () => { window.removeEventListener('popstate', after); then() }
-    window.addEventListener('popstate', after)
+/** The screen showing (a diff or the file view): the topmost one; sheets above it show over it. */
+const screen = computed(() => {
+  for (let i = stack.value.length - 1; i >= 0; i--) {
+    const l = stack.value[i]!
+    if (l.k === 'diff' || l.k === 'file') return { ...l, at: i }
   }
-  history.go(-n)
+  return null
+})
+/** The sheet showing: the top layer, when it is one. */
+const sheet = computed<'changes' | 'files' | null>(() => { const t = stack.value.at(-1); return t?.k === 'changes' || t?.k === 'files' ? t.k : null })
+const menuView = computed<Go | 'file'>(() => {
+  const t = stack.value.at(-1)
+  if (!t || isOverlay(t)) return view.value
+  return t.k === 'diff' ? 'changes' : t.k
+})
+/** The header's count; 'many' when git listed too many changes to show (the sheet says so). */
+const changeCount = computed<number | 'many' | null>(() => s.changes?.repo ? (s.changes.tooMany ? 'many' : s.changes.files.length) : null)
+const diffFile = computed(() => s.changes?.files.find(f => f.path === s.diffPath) ?? null)
+
+const sameLayer = (a: Layer, b: Layer) => a.k === b.k && ('path' in a ? a.path : '') === ('path' in b ? b.path : '')
+const entry = (st: Layer[]) => ({ omnod: st.at(-1)?.k ?? 'chat', stack: st.map(l => ({ ...l })) })
+/** A history entry's stack, checked: anything else counts as chat. */
+function parseStack(v: unknown): Layer[] {
+  if (!Array.isArray(v)) return []
+  const out: Layer[] = []
+  for (const l of v) {
+    if (!l || typeof l !== 'object') return []
+    const k = (l as any).k, path = (l as any).path
+    if (k === 'diff' || k === 'file') { if (typeof path !== 'string') return []; out.push({ k, path }) }
+    else if (['projects', 'sessions', 'settings', 'changes', 'files'].includes(k)) out.push({ k })
+    else return []
+  }
+  return out
+}
+
+/** Shows a stack: the diff and the file view subscribe to their file only while they show. */
+function apply(next: Layer[]) {
+  stack.value = next
+  const scr = screen.value
+  if (scr?.k === 'diff') { if (s.diffPath !== scr.path) omnod.openDiff(scr.path) } else omnod.closeDiff()
+  if (scr?.k === 'file') omnod.showFile(scr.path)
+  else omnod.hideFile()
+}
+
+/**
+ * Moves to `next`: steps back to the part of the stack both share, then pushes the rest. Swapping
+ * only the top layer replaces its entry, so back never returns to the old one.
+ */
+function navigate(next: Layer[]) {
+  const cur = stack.value
+  let k = 0
+  while (k < cur.length && k < next.length && sameLayer(cur[k]!, next[k]!)) k++
+  const pushFrom = (i: number) => {
+    for (; i < next.length; i++) history.pushState(entry(next.slice(0, i + 1)), '')
+    apply(next)
+  }
+  const pops = cur.length - k
+  if (pops === 0) { if (next.length > k) pushFrom(k); return }
+  if (pops === 1 && next.length > k) {
+    history.replaceState(entry(next.slice(0, k + 1)), '')
+    pushFrom(k + 1)
+    return
+  }
+  if (next.length > k) {
+    afterPop(() => pushFrom(k))
+  }
+  history.go(-pops)
 }
 const back = () => history.back()
-function openChanges() {
-  if (s.diffPath) { history.back(); return } // the list is the entry under the diff
-  if (overlay.value) {
-    history.replaceState({ omnod: 'changes' }, '')
-    overlay.value = null
-  } else if (!sheet.value) {
-    history.pushState({ omnod: 'changes' }, '')
-  }
-  sheet.value = true
+/** What a sheet opens over: the screen at the top (sheets above it close), or chat. */
+function sheetBase(): Layer[] {
+  const st = [...stack.value]
+  while (st.length && (st.at(-1)!.k === 'changes' || st.at(-1)!.k === 'files')) st.pop()
+  const t = st.at(-1)
+  return t && (t.k === 'file' || t.k === 'diff') ? st : []
 }
-/** From the list or a change card: the diff opens over chat, with the list under it for ‹ back. */
+function openSheet(k: 'changes' | 'files') {
+  const st = stack.value
+  const t = st.at(-1)
+  if (t?.k === k) return
+  // The list is the entry under its own screen: a diff over Changes, a file opened from Files.
+  if (t && st.at(-2)?.k === k && t.k === (k === 'changes' ? 'diff' : 'file')) { history.back(); return }
+  navigate([...sheetBase(), { k }])
+}
+/** From the list or a change card: the diff opens with the Changes list under it for ‹ back. */
 function openDiff(path: string) {
   if (overlay.value) return
-  if (!sheet.value) history.pushState({ omnod: 'changes' }, '')
-  sheet.value = true
-  if (s.diffPath) history.replaceState({ omnod: 'diff', path }, '')
-  else history.pushState({ omnod: 'diff', path }, '')
-  omnod.openDiff(path)
+  const st = stack.value
+  const t = st.at(-1)
+  const base = t?.k === 'changes' ? st : t?.k === 'diff' ? st.slice(0, -1) : [...sheetBase(), { k: 'changes' } as Layer]
+  navigate([...base, { k: 'diff', path }])
+}
+/** E03-REQ-02: from the Files sheet the file opens with the sheet under it for ‹ back. */
+function openFile(path: string) {
+  if (overlay.value) return
+  const st = stack.value
+  navigate(st.at(-1)?.k === 'files' ? [...st, { k: 'file', path }] : [{ k: 'file', path }])
+}
+/** ☰ an open file, or another tab: the file view shows it in place of the one showing. */
+function showFile(path: string) {
+  const st = [...stack.value]
+  while (st.length && (st.at(-1)!.k === 'changes' || st.at(-1)!.k === 'files')) st.pop()
+  const t = st.at(-1)
+  if (isOverlay(t)) st.pop()
+  navigate(t?.k === 'file' ? [...st.slice(0, -1), { k: 'file', path }] : [...st, { k: 'file', path }])
+}
+/** E03-REQ-03: closing the showing tab shows its neighbour; closing the last returns to chat. */
+function closeFile(path: string) {
+  const showing = s.filePath === path
+  const next = omnod.closeFile(path)
+  if (!showing) return
+  if (next) showFile(next)
+  else navigate([])
 }
 const waiting = computed(() => s.cards.length > 0)
 const working = computed(() => s.busy && !waiting.value)
@@ -82,14 +168,9 @@ const emptyText = computed(() => {
 })
 
 function go(v: Go) {
-  if (v === 'changes') openChanges()
-  else if (v === 'chat') unwind()
-  else if (sheet.value || s.diffPath) unwind(() => go(v))
-  else if (overlay.value !== v) {
-    if (overlay.value) history.replaceState({ omnod: v }, '')
-    else history.pushState({ omnod: v }, '')
-    overlay.value = v
-  }
+  if (v === 'changes' || v === 'files') openSheet(v)
+  else if (v === 'chat') navigate([])
+  else navigate([{ k: v }])
 }
 
 function pick(path: string) {
@@ -100,8 +181,8 @@ function pick(path: string) {
 // A successful open replaces the project; leave the picker.
 watch(() => s.project?.path, (p, old) => {
   if (p && p !== old && overlay.value === 'projects') history.back()
-  // Another project: its changes are not the old one's.
-  else if (p !== old && (sheet.value || s.diffPath)) unwind()
+  // Another project: its changes and files are not the old one's.
+  else if (p !== old && stack.value.length && !overlay.value) navigate([])
 })
 
 // Flow 3: a resumed or new session replaces the one showing; leave the list for the chat.
@@ -126,21 +207,38 @@ const locked = computed(() => s.busy || s.cards.length > 0)
 
 // Android back closes the topmost layer first.
 watch(layer, (now, was) => {
-  if (now && !was) history.pushState({ omnod: now }, '')
-  else if (now && was) history.replaceState({ omnod: now }, '')
+  if (now && !was) history.pushState({ ...entry(stack.value), omnod: now }, '')
+  else if (now && was) history.replaceState({ ...entry(stack.value), omnod: now }, '')
   else if (!now && was && history.state?.omnod === was) history.back()
 })
+/**
+ * Nuxt's router answers every popstate by writing `{}` over the entry it lands on, some time later
+ * (after its middleware). So the stack is read first (onPop listens in the capture phase, before
+ * the router), stamped back on the entry once the router reports done, and any history step that
+ * follows a pop waits for that too: otherwise the router would wipe the new entry instead.
+ */
+let popping = false
+let popTimer: ReturnType<typeof setTimeout> | null = null
+let afterPops: (() => void)[] = []
+/** Runs `then` once the coming pop (history.back or go) has settled. */
+function afterPop(then: () => void) { afterPops.push(then) }
+function popSettled() {
+  if (!popping) return
+  popping = false
+  if (popTimer) { clearTimeout(popTimer); popTimer = null }
+  history.replaceState(layer.value ? { ...entry(stack.value), omnod: layer.value } : entry(stack.value), '')
+  const run = afterPops
+  afterPops = []
+  for (const f of run) f()
+}
+useRouter().afterEach(() => { popSettled() })
 function onPop() {
-  if (layer.value) { layer.value = null; return }
-  const st = history.state?.omnod
-  if (st === 'diff' && typeof history.state.path === 'string') {
-    sheet.value = true
-    if (s.diffPath !== history.state.path) omnod.openDiff(history.state.path)
-  } else {
-    omnod.closeDiff()
-    sheet.value = st === 'changes'
-  }
-  if (overlay.value && st !== overlay.value) overlay.value = null
+  if (layer.value) layer.value = null
+  else apply(parseStack(history.state?.stack))
+  popping = true
+  // Should the router never report, go on without it.
+  if (popTimer) clearTimeout(popTimer)
+  popTimer = setTimeout(popSettled, 1500)
 }
 
 // Recolour without a reload on `theme` messages, focus and reconnects.
@@ -182,22 +280,22 @@ onMounted(() => {
   const h = shell.value?.querySelector<HTMLElement>(':scope > .header')
   if (h) { headRo = new ResizeObserver(measureHead); headRo.observe(h) }
   measureHead()
-  window.addEventListener('popstate', onPop)
+  window.addEventListener('popstate', onPop, true)
   document.addEventListener('pointerdown', closeMenuOnOutside)
 })
 onBeforeUnmount(() => {
   headRo?.disconnect()
-  window.removeEventListener('popstate', onPop)
+  window.removeEventListener('popstate', onPop, true)
   document.removeEventListener('pointerdown', closeMenuOnOutside)
 })
 
-function onGo(v: Go) {
+function onGo(v: Go | (() => void)) {
+  const run = () => (typeof v === 'function' ? v() : go(v))
   if (history.state?.omnod === 'menu') {
     // The menu's history entry is dropped when it closes; navigate after that.
-    const after = () => { window.removeEventListener('popstate', after); go(v) }
-    window.addEventListener('popstate', after)
+    afterPop(run)
   } else {
-    go(v)
+    run()
   }
 }
 </script>
@@ -213,7 +311,10 @@ function onGo(v: Go) {
       :waiting="waiting"
       :changes="changeCount"
       :view="menuView"
+      :files="s.openFiles"
+      :file="screen?.k === 'file' && stack.at(-1)?.k === 'file' ? s.filePath : null"
       @go="onGo"
+      @file="p => onGo(() => showFile(p))"
     />
     <AgentPopover
       v-if="agentOpen"
@@ -299,17 +400,36 @@ function onGo(v: Go) {
       />
     </template>
     <LazyDiffView
-      v-if="s.diffPath && !overlay"
+      v-if="screen?.k === 'diff' && s.diffPath"
       :path="s.diffPath"
       :diff="s.diff"
       :file="diffFile"
       @back="back"
     />
+    <LazyFileView
+      v-else-if="screen?.k === 'file' && s.filePath"
+      :path="s.filePath"
+      :file="s.file"
+      :files="s.openFiles"
+      @back="back"
+      @select="showFile"
+      @close="closeFile"
+    />
+    <!-- Sheets open over the screen under them (EXPERIENCE.md, Stacking). -->
     <ChangesSheet
-      v-else-if="sheet && !overlay"
+      v-if="sheet === 'changes'"
       :changes="s.changes"
       :project="s.project?.name ?? null"
       @open="openDiff"
+      @close="back"
+    />
+    <FilesSheet
+      v-else-if="sheet === 'files'"
+      :tree="s.tree"
+      :expanded="s.expanded"
+      :changes="s.changes"
+      :project="s.project?.path ?? null"
+      @open="openFile"
       @close="back"
     />
     <!-- Q1a: after a reject, Undo for about 8 s; a refused nod or undo says why. Never a pop-up. -->

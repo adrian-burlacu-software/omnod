@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 
-const props = defineProps<{ view: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' }>()
-const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes'] }>()
+import { baseName, dirName } from '~/utils/changes'
+
+type Go = 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' | 'files'
+const props = defineProps<{ view: Go | 'file', files?: readonly string[], file?: string | null }>()
+const emit = defineEmits<{ go: [view: Go], file: [path: string] }>()
 const open = defineModel<boolean>('open', { default: false })
 const opener = ref<HTMLButtonElement | null>(null)
 const list = ref<HTMLUListElement | null>(null)
@@ -16,9 +19,15 @@ watch(open, async (o) => {
   }
 })
 
-function go(v: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes') {
+function go(v: Go) {
   open.value = false
   emit('go', v)
+}
+
+/** E03-REQ-03: ☰ an open file shows it in the file view. */
+function openFile(p: string) {
+  open.value = false
+  emit('file', p)
 }
 
 function onKey(e: KeyboardEvent) {
@@ -46,6 +55,17 @@ function onKey(e: KeyboardEvent) {
     <li role="none">
       <button role="menuitem" :aria-current="props.view === 'chat' ? 'true' : undefined" @click="go('chat')">
         <span>Chat</span><span aria-hidden="true">⌂</span>
+      </button>
+    </li>
+    <li role="none">
+      <button role="menuitem" :aria-current="props.view === 'files' ? 'true' : undefined" @click="go('files')">
+        <span>Files</span><span aria-hidden="true">☷</span>
+      </button>
+    </li>
+    <li v-for="f in props.files ?? []" :key="f" role="none">
+      <button role="menuitem" class="menu-file" :aria-label="`Open file ${f}`" :aria-current="props.file === f ? 'true' : undefined" @click="openFile(f)">
+        <span class="cfile"><span class="cname">{{ baseName(f) }}</span><span v-if="dirName(f)" class="cdir">{{ dirName(f) }}</span></span>
+        <span aria-hidden="true">›</span>
       </button>
     </li>
     <li role="none">

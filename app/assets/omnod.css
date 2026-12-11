@@ -352,7 +352,7 @@ button:disabled { cursor: default; opacity: 0.55; }
   text-align: left; font-size: 0.875em;
 }
 .change-card .counts, .change-card .cword { font-size: 1em; }
-.scrim { position: absolute; inset: var(--top-h, calc(var(--touch) + var(--safe-top))) 0 0 0; z-index: 8; background: color-mix(in srgb, var(--surface-sunken) 55%, transparent); }
+.scrim { position: absolute; inset: var(--top-h, calc(var(--touch) + var(--safe-top))) 0 0 0; z-index: 9; background: color-mix(in srgb, var(--surface-sunken) 55%, transparent); }
 .sheet {
   /* --top-h: the header's bottom edge, measured in app.vue */
   position: absolute; top: var(--top-h, calc(var(--touch) + var(--safe-top))); right: 0; bottom: 0;
@@ -418,3 +418,36 @@ button:disabled { cursor: default; opacity: 0.55; }
 .nod-undo { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
 .nod-what { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 0.875rem; }
 .nod-undo .btn { flex: none; }
+
+/* Browse and read (story 3.1): the Files sheet from the left, the file view and its tabs */
+.sheet.left { left: 0; right: auto; border-left: 0; border-right: 1px solid var(--border-frame); animation-name: sheet-in-left; }
+@keyframes sheet-in-left { from { transform: translateX(-100%); } }
+.ftree li { padding-left: calc(var(--depth, 0) * var(--s3)); }
+.ftree button { display: flex; align-items: center; gap: var(--s2); padding-left: var(--s2); }
+.ftree button.out { color: var(--ink-secondary); }
+.ftree-icon { flex: none; width: 1em; color: var(--ink-secondary); }
+.ftree-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ftree .cdot { flex: none; }
+.ftree-note { margin: 0; padding: var(--s2) var(--s3); }
+.file-head { padding-right: 0; gap: 0; }
+.ftabs {
+  flex: 1; min-width: 0; display: flex; align-self: stretch;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+  background: var(--surface-sunken);
+}
+.ftab { flex: none; display: flex; align-items: stretch; border-right: 1px solid var(--border-frame); }
+.ftab { border-bottom: 2px solid transparent; }
+.ftab.on { background: var(--surface-base); border-bottom-color: var(--accent); }
+.ftab-name {
+  min-height: var(--touch);
+  background: none; border: 0; padding: 0 var(--s1) 0 var(--s3);
+  color: var(--ink-secondary); font: 0.8125rem/1.3 var(--font-mono);
+  white-space: nowrap;
+}
+.ftab.on .ftab-name { color: var(--ink-strong); }
+.ftab-close { min-width: var(--touch); min-height: var(--touch); background: none; border: 0; color: var(--ink-secondary); font-size: 0.875rem; }
+/* ☰'s open files, under Files; many of them scroll inside the menu */
+.menu { max-height: calc(100% - var(--touch) - var(--safe-top) - var(--s2)); overflow-y: auto; }
+.menu .menu-file { padding: var(--s1) var(--s3) var(--s1) calc(var(--s3) + var(--s4)); }
+.menu-file .cname { font-size: 0.8125rem; }
+.ftab-dir { margin-left: var(--s1); }

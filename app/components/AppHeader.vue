@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-const props = defineProps<{ project: string | null, working: boolean, waiting: boolean, changes: number | null, view: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' }>()
-const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes'] }>()
+type Go = 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' | 'files'
+const props = defineProps<{
+  project: string | null, working: boolean, waiting: boolean, changes: number | 'many' | null, view: Go | 'file'
+  /** the file view's open files, and the one showing */
+  files: readonly string[], file: string | null
+}>()
+const emit = defineEmits<{ go: [view: Go], file: [path: string] }>()
 const menuOpen = defineModel<boolean>('menuOpen', { default: false })
 const agentOpen = defineModel<boolean>('agentOpen', { default: false })
 const agentBtn = ref<HTMLButtonElement | null>(null)
@@ -31,11 +36,11 @@ watch(agentOpen, (o, was) => { if (!o && was) agentBtn.value?.focus({ preventScr
     <button
       v-if="props.changes"
       class="change-count"
-      :aria-label="`${props.changes} changed ${props.changes === 1 ? 'file' : 'files'}. Open Changes`"
+      :aria-label="props.changes === 'many' ? 'Too many changes to list' : `${props.changes} changed ${props.changes === 1 ? 'file' : 'files'}. Open Changes`"
       @click="emit('go', 'changes')"
     >
       ±{{ props.changes }}
     </button>
-    <AppMenu v-model:open="menuOpen" :view="props.view" @go="v => emit('go', v)" />
+    <AppMenu v-model:open="menuOpen" :view="props.view" :files="props.files" :file="props.file" @go="v => emit('go', v)" @file="p => emit('file', p)" />
   </header>
 </template>

@@ -63,7 +63,7 @@ Thirteen shared components (header, pixel-creature agent icon, prompt bar, messa
 
 ## Interaction and accessibility
 
-Tap, edge swipes and ☰; Android back closes the top layer first; dictation is left to the keyboard (no mic button); Reject acts at once with Undo; no notifications, vibration or sounds. WCAG 2.2 AA with full ARIA, runtime contrast checks, reduced motion and screen-reader announcements. See [Interaction rules](EXPERIENCE.md#interaction-rules), [Tone of voice](EXPERIENCE.md#tone-of-voice) and [Accessibility floor](EXPERIENCE.md#accessibility-floor).
+Tap and ☰ (no edge swipes: the user, 2026-12-11); Android back closes the top layer first; dictation is left to the keyboard (no mic button); Reject acts at once with Undo; no notifications, vibration or sounds. WCAG 2.2 AA with full ARIA, runtime contrast checks, reduced motion and screen-reader announcements. See [Interaction rules](EXPERIENCE.md#interaction-rules), [Tone of voice](EXPERIENCE.md#tone-of-voice) and [Accessibility floor](EXPERIENCE.md#accessibility-floor).
 
 ## Key system flows
 

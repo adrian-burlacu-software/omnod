@@ -28,8 +28,11 @@ export interface ChangedFile {
   changing?: true
 }
 
-/** What the phone's Changes sheet shows. `repo: false`: the project is not in a git repository. */
-export interface ChangesState { repo: boolean, files: ChangedFile[] }
+/**
+ * What the phone's Changes sheet shows. `repo: false`: the project is not in a git repository.
+ * `tooMany`: git's status was over the cap (GIT_MAX_OUTPUT), so nothing is listed.
+ */
+export interface ChangesState { repo: boolean, files: ChangedFile[], tooMany?: true }
 
 export interface DiffMessage {
   t: 'diff'
@@ -86,14 +89,15 @@ async function realRoot(root: string): Promise<string | null> {
 /**
  * Reads a working file for a diff: only a regular file (not a link) whose realpath stays inside the
  * project, at most MAX_DIFF_BYTES, without NUL bytes. Anything else that exists reads as binary.
+ * `follow`: a link inside the project reads as its target (the file view, story 3.1).
  */
-export async function readWorking(root: string, rel: string): Promise<Read> {
+export async function readWorking(root: string, rel: string, o: { follow?: boolean } = {}): Promise<Read> {
   if (!pathInside(rel)) return { kind: 'missing' }
   const base = await realRoot(root)
   if (!base) return { kind: 'missing' }
   const full = join(base, rel)
   let st
-  try { st = await fsp.lstat(full) } catch (e) { return gone(e) ? { kind: 'missing' } : { kind: 'error' } }
+  try { st = await (o.follow ? fsp.stat : fsp.lstat)(full) } catch (e) { return gone(e) ? { kind: 'missing' } : { kind: 'error' } }
   if (!st.isFile()) return { kind: 'binary' }
   try {
     const real = await fsp.realpath(full)
@@ -153,12 +157,14 @@ async function statSig(root: string, rel: string): Promise<string> {
 
 /**
  * One scan: the files whose working copy differs from the index, untracked ones included and
- * ignored ones not, relative to the project. Null when git failed (not a repo, or the repo is gone).
+ * ignored ones not, relative to the project. Null when git failed (not a repo, or the repo is gone);
+ * 'too-many' when git's status is over `maxBytes` (GIT_MAX_OUTPUT), say an unignored node_modules.
  * `prefix` is the project's path in its repo (see gitPrefix).
  */
-export async function scanChanges(root: string, prefix: string): Promise<ScannedFile[] | null> {
-  const status = await gitBuffer(root, ['status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--', '.'])
-  if (status === null || status === 'too-big') return null
+export async function scanChanges(root: string, prefix: string, o: { maxBytes?: number } = {}): Promise<ScannedFile[] | null | 'too-many'> {
+  const status = await gitBuffer(root, ['status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--', '.'], { maxBytes: o.maxBytes })
+  if (status === 'too-big') return 'too-many'
+  if (status === null) return null
   const rel = (p: string) => {
     if (prefix) {
       if (!p.startsWith(prefix)) return null
@@ -178,7 +184,8 @@ export async function scanChanges(root: string, prefix: string): Promise<Scanned
   const counts = new Map<string, { add: number, del: number } | 'binary'>()
   if (found.some(f => f.status !== 'added')) {
     const out = await gitBuffer(root, ['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--', '.'])
-    if (out === null || out === 'too-big') return null
+    if (out === 'too-big') return 'too-many'
+    if (out === null) return null
     for (const rec of splitNul(decode(out))) {
       const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(rec)
       if (!m) continue
@@ -264,8 +271,15 @@ export class ChangeWatcher extends EventEmitter {
   private subs = new Map<string, { peer: HubPeer, path: string, sig: string | null, pending: boolean }>()
   /** Paths Omnod itself is writing (a nod, an undo), with a count: polls do not report them as fresh. */
   private held = new Map<string, number>()
+  /** The cap on git's status output; over it the list is `tooMany`. A knob for the tests. */
+  statusMaxBytes: number | undefined = undefined
+  /** Runs after every poll with the project polled: the file view's live resend (tree.ts). */
+  afterPoll: ((root: string) => Promise<void>) | null = null
 
   constructor(private sink: Sink, private interval = POLL_MS) { super() }
+
+  /** The open project's folder, or null. */
+  get openRoot(): string | null { return this.root }
 
   /** The open project and its path in the repo; null without a project or outside git. */
   async project(): Promise<{ root: string, prefix: string } | null> {
@@ -316,6 +330,7 @@ export class ChangeWatcher extends EventEmitter {
     this.sigs.clear()
     this.baseline = true
     this.subs.clear()
+    this.emit('root', root)
     this.sync()
   }
 
@@ -382,8 +397,14 @@ export class ChangeWatcher extends EventEmitter {
   /** One poll. Resolves when done; a tick while one runs waits for that one instead. */
   tick(): Promise<void> {
     if (this.running) return this.running
-    this.running = this.poll().finally(() => { this.running = null })
+    this.running = this.poll().then(() => this.runAfterPoll()).finally(() => { this.running = null })
     return this.running
+  }
+
+  private async runAfterPoll() {
+    const root = this.root
+    if (!root || !this.afterPoll) return
+    try { await this.afterPoll(root) } catch { /* the next poll tries again */ }
   }
 
   private async poll() {
@@ -395,8 +416,16 @@ export class ChangeWatcher extends EventEmitter {
       this.publish({ repo: false, files: [] })
       return
     }
-    const scanned = await scanChanges(root, prefix)
+    const scanned = await scanChanges(root, prefix, { maxBytes: this.statusMaxBytes })
     if (this.root !== root) return
+    if (scanned === 'too-many') {
+      // Nothing to list; once the list fits again it is a fresh baseline, not a flood of change cards.
+      this.sigs.clear()
+      this.baseline = true
+      this.publish({ repo: true, files: [], tooMany: true })
+      await this.refreshDiffs(root, prefix)
+      return
+    }
     if (!scanned) {
       // Not a repo any more (or git failed): ask again next time.
       this.prefix = undefined
@@ -454,8 +483,13 @@ export function treeOrder(a: string, b: string): number {
     const xDir = i < x.length - 1, yDir = i < y.length - 1
     if (x[i] === y[i]) continue
     if (xDir !== yDir) return xDir ? -1 : 1
-    const c = x[i]!.localeCompare(y[i]!, undefined, { sensitivity: 'base', numeric: true })
-    return c || (x[i]! < y[i]! ? -1 : 1)
+    return nameOrder(x[i]!, y[i]!)
   }
   return x.length - y.length
+}
+
+/** Two names in one folder, as treeOrder compares them: case-insensitive and numeric, then exact. */
+export function nameOrder(a: string, b: string): number {
+  const c = a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+  return c || (a < b ? -1 : a > b ? 1 : 0)
 }

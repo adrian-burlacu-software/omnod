@@ -14,11 +14,11 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 
 | Surface | Pane (PRD) | How you get there | What it holds |
 |---|---|---|---|
-| **Chat** (home) | Chat | Start; ‹ back; ☰ Chat; swipe a sheet closed | The conversation, tool steps, permission and question cards, and one **change card** per changed file |
-| **Changes sheet** (right) | Git changes | Swipe in from the right edge; ☰ Changes | The live list of changed files (working copy against git's staged copy, whoever changed them), each with its counts, in project-tree order. Tapping a file opens its diff |
+| **Chat** (home) | Chat | Start; ‹ back; ☰ Chat; tapping outside a sheet closes it | The conversation, tool steps, permission and question cards, and one **change card** per changed file |
+| **Changes sheet** (right) | Git changes | ☰ Changes; the header's change count | The live list of changed files (working copy against git's staged copy, whoever changed them), each with its counts, in project-tree order. Tapping a file opens its diff |
 | **Diff** (full width, over chat) | Git changes | Tap a file in the Changes sheet or a change card; ‹ back returns to the list | One file's live diff, staged copy against working file, with the **nod bar** on top: ✓ file and ✗ file, then ↓ next change `n/m` with ✓ and ✗ for the change in view, which is outlined. Accept stages in git; Reject puts the staged copy back in the working file. The only place to accept or reject (story 2.2) |
-| **Files sheet** (left) | Project structure | Swipe in from the left edge; ☰ Files | The project tree; changed files carry a live dot |
-| **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet; ☰ an open file | One file at full width, with tabs for every open file and a ‹ back button |
+| **Files sheet** (left) | Project structure | ☰ Files | The project tree, everything but `.git` (dot-files and `node_modules` included). Folders first, then files, by name in the Changes list's order; a folder lists its children when tapped open and stays open while the sheet is closed. Changed files carry a dot, and so does a folder with changes inside; the dots come from the Changes list, so the two agree (INV-7). A link that points out of the project shows `↗` and does not open ("Outside the project"); a folder that can't be listed says "Can't read this folder" |
+| **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet (‹ back returns to the sheet); ☰ an open file | One file at full width, read-only, with the diff's syntax colours and wrapped lines (no sideways scrolling). It follows the agent's edits in place and keeps its scroll position; a deleted file reads "This file was deleted", a binary file or one over 512 KB "Binary or too large to show". A tab strip names every open file, in the order opened, each with ✕; closing the showing tab shows its neighbour, closing the last returns to chat. ‹ back steps back. No editing (story 3.3) and no search (story 3.2) |
 | **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state in words, mode, model, "allow all" switch and Stop. Four modes are offered: auto, ask, accept edits, plan; never bypass or don't-ask (the user, 2026-12-11). The model list is the agent's own. The last mode and model the agent confirmed are remembered per agent and every new or resumed session starts with them (auto and the agent's default until the user picks others); plan and allow all are never remembered (the user, 2026-12-11) |
 | **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes, any open file, Projects, Sessions or Settings, so the user never flicks through sheets to get somewhere |
 | **Sessions** (full screen, over chat) | — | ☰ Sessions; an empty chat lists them too | The project's sessions Omnod started, newest first, each with its first prompt and a relative time ("2 h ago"); "New session" at the top; a session the agent no longer has reads "This session can't be resumed". Switching is refused while Claude works or waits |
@@ -60,13 +60,14 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | Agent not signed in | "Sign in with Claude Code itself"; nothing else (INV-6) |
 | No project open | Chat opens on the project picker |
 | No changes | Changes sheet: "No changes since the last review" |
+| Too many changes | Changes sheet: "Too many changes to list. A `.gitignore` for build folders such as node_modules helps." (git's status was over its cap); the list comes back by itself once it fits |
 | Opened a folder without git | Git is set up by itself, no prompt: `git init`, and a folder that already has files gets everything staged once (`git add -A`, no commit), so only later changes show. A quiet notice reads "Set up git in <name> (no remote)". Never for a folder inside a repository, the home folder or the projects root. If git fails, "Not a git repository" stays and the notice gives git's reason |
 | Server unreachable | Connection bar, `reconnecting…`; the prompt bar is disabled until the server is back |
 | Resumed session gone | "This session can't be resumed" in place of the conversation |
 
 ## Interaction rules
 
-- **Touch:** tap, edge swipe for sheets, ☰ for direct jumps; every target at least 44px.
+- **Touch:** tap, and ☰ for direct jumps; no edge swipes (the user, 2026-12-11); every target at least 44px.
 - **Android back** closes the topmost layer first (menu or pop-over, then sheet, then file view) and leaves Omnod only from Chat.
 - **Chat zoom:** pinching the chat scales only its text (80% to 200%, kept on the device); the header, prompt bar and pop-over never zoom and the page itself does not zoom. Settings has a "Chat text size" row with A−, A+ and Reset for one-finger use (the user, 2026-12-11).
 - **Dictation:** left to the phone's keyboard; Omnod has no mic button and no speech recognition of its own (the user's call, 2026-12-11).
@@ -104,7 +105,7 @@ Failure paths: **Deny** leaves the file untouched and the agent carries on or ex
 
 ### Flow 2 — Read and fix (UJ-2)
 
-1. The user swipes in the Files sheet (or ☰ → Files) and taps `app.vue`; it opens full width.
+1. The user opens ☰ → Files and taps `app.vue`; it opens full width.
 2. With the agent icon still, the user fixes a line by hand.
 3. A change card for the hand edit appears in the chat stream, marked as the user's, and the edit appears in the Changes sheet like any other change (INV-7).
 

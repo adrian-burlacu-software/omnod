@@ -15,3 +15,6 @@ export function changeWords(f: ChangedFile | null | undefined): string {
   if (f.changing) parts.push('changing')
   return parts.join(', ')
 }
+
+/** E02-REQ-07: the change after `current` among `count`, wrapping to the first; -1 with none. */
+export const nextChange = (current: number, count: number) => (count > 0 ? (current + 1) % count : -1)

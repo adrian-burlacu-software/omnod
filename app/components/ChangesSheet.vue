@@ -25,6 +25,9 @@ onMounted(() => nextTick(() => title.value?.focus({ preventScroll: true })))
     <p v-if="!project" class="status-line wait">Pick a project first.</p>
     <p v-else-if="!changes" class="status-line wait">Looking for changes…</p>
     <p v-else-if="!changes.repo" class="status-line wait">Not a git repository</p>
+    <p v-else-if="changes.tooMany" class="status-line wait">
+      Too many changes to list. A <code>.gitignore</code> for build folders such as node_modules helps.
+    </p>
     <p v-else-if="!changes.files.length" class="status-line wait">No changes since the last review</p>
     <ul v-else class="plist clist" aria-label="Changed files">
       <li v-for="f in changes.files" :key="f.path">

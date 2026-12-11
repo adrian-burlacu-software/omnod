@@ -35,12 +35,14 @@ export default defineWebSocketHandler({
   close(peer) {
     hub.remove(peer.id)
     changeWatcher.unsubscribe(peer.id)
+    fileWatcher.unsubscribe(peer.id)
     changeWatcher.sync()
   },
 
   error(peer) {
     hub.remove(peer.id)
     changeWatcher.unsubscribe(peer.id)
+    fileWatcher.unsubscribe(peer.id)
     changeWatcher.sync()
   },
 })
@@ -134,6 +136,17 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       break
     case 'diff_close':
       changeWatcher.unsubscribe(peer.id)
+      break
+    case 'ls':
+      // E03-REQ-01: one folder of the open project, read when the phone opens it.
+      hub.send(peer, await lsMessage(currentProjectPath(), m.dir))
+      break
+    case 'read':
+      // E03-REQ-02: this phone gets the file now and again whenever it changes. Read-only.
+      await fileWatcher.subscribe(peer, m.path)
+      break
+    case 'read_close':
+      fileWatcher.unsubscribe(peer.id)
       break
     case 'nod':
     case 'undo': {

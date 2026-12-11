@@ -5,13 +5,12 @@
 // The nod bar (story 2.2) sits on top: next change steps through the view's own chunks, the one in
 // view is outlined, and after a nod the view stays at the next remaining change.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChangeSet, Compartment, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
+import { ChangeSet, Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { BlockType, EditorView, layer, RectangleMarker } from '@codemirror/view'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { diff as diffTexts, getChunks, getOriginalDoc, originalDocChangeEffect, unifiedMergeView, type Chunk } from '@codemirror/merge'
-import { tags as t } from '@lezer/highlight'
+import { getChunks, getOriginalDoc, originalDocChangeEffect, unifiedMergeView, type Chunk } from '@codemirror/merge'
+import { codeLanguage, codeTint as tint, normText as norm, readOnlyCode, textEdits as edit } from '~/utils/editor'
 import type { ChangedFile, Diff } from '~/composables/useOmnod'
-import { baseName, changeWords, dirName } from '~/utils/changes'
+import { baseName, changeWords, dirName, nextChange } from '~/utils/changes'
 
 const props = defineProps<{ path: string, diff: Diff | null, file: ChangedFile | null }>()
 const emit = defineEmits<{ back: [] }>()
@@ -21,48 +20,8 @@ const backBtn = ref<HTMLButtonElement | null>(null)
 let view: EditorView | null = null
 const lang = new Compartment()
 
-/** The language pack for a file name, loaded on demand. */
-async function languageFor(path: string): Promise<Extension> {
-  const ext = path.toLowerCase().split('.').pop() ?? ''
-  switch (ext) {
-    case 'js': case 'mjs': case 'cjs': case 'jsx':
-      return (await import('@codemirror/lang-javascript')).javascript({ jsx: true })
-    case 'ts': case 'mts': case 'cts':
-      return (await import('@codemirror/lang-javascript')).javascript({ typescript: true })
-    case 'tsx':
-      return (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true })
-    case 'vue': return (await import('@codemirror/lang-vue')).vue()
-    case 'css': return (await import('@codemirror/lang-css')).css()
-    case 'html': case 'htm': return (await import('@codemirror/lang-html')).html()
-    case 'json': return (await import('@codemirror/lang-json')).json()
-    case 'md': case 'markdown': return (await import('@codemirror/lang-markdown')).markdown()
-    case 'py': return (await import('@codemirror/lang-python')).python()
-    default: return []
-  }
-}
-
-// Syntax colours from the theme's own roles (DESIGN.md tokens).
-const highlight = HighlightStyle.define([
-  { tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword], color: 'var(--accent)' },
-  { tag: [t.string, t.special(t.string), t.regexp], color: 'var(--status-add)' },
-  { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--status-waiting)' },
-  { tag: [t.comment, t.lineComment, t.blockComment], color: 'var(--ink-secondary)', fontStyle: 'italic' },
-  { tag: [t.typeName, t.className, t.namespace], color: 'var(--status-waiting)' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.variableName)], color: 'var(--ink-strong)' },
-  { tag: [t.tagName], color: 'var(--status-remove)' },
-  { tag: [t.attributeName, t.propertyName], color: 'var(--ink-primary)' },
-  { tag: [t.heading], color: 'var(--ink-strong)', fontWeight: 'bold' },
-  { tag: [t.link, t.url], color: 'var(--accent)', textDecoration: 'underline' },
-  { tag: [t.emphasis], fontStyle: 'italic' },
-  { tag: [t.strong], fontWeight: 'bold' },
-])
-
-const tint = (v: string, pct: number) => `color-mix(in srgb, var(${v}) ${pct}%, transparent)`
+// The diff's own marks; the rest of the look is the shared code view (utils/editor.ts).
 const theme = EditorView.theme({
-  '&': { color: 'var(--ink-primary)', backgroundColor: 'var(--surface-base)', height: '100%', fontSize: '0.875rem' },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5', overflowX: 'hidden' },
-  '.cm-content': { padding: '0 0 var(--s4)' },
   // Each line carries a `+`, `−` or blank mark in its own column: colour is never the only signal.
   '.cm-line': { padding: '0 var(--s2) 0 1.75em', position: 'relative' },
   '&.cm-merge-b .cm-changedLine': { backgroundColor: tint('--status-add', 16) },
@@ -72,7 +31,6 @@ const theme = EditorView.theme({
   '&.cm-merge-b .cm-deletedChunk .cm-deletedLine': { padding: '0 var(--s2) 0 1.75em', position: 'relative', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   '&.cm-merge-b .cm-deletedChunk .cm-deletedLine::before': { content: '"−"', position: 'absolute', left: '0.5em', color: 'var(--status-remove)' },
   '&.cm-merge-b .cm-deletedChunk .cm-deletedText': { background: tint('--status-remove', 34) },
-  '.cm-gutters': { backgroundColor: 'var(--surface-sunken)', border: 'none' },
   '&.cm-merge-b .cm-changedLineGutter': { background: 'var(--status-add)' },
   '&.cm-merge-b .cm-deletedLineGutter': { background: 'var(--status-remove)' },
   // E02-REQ-07: the change in view, framed in the accent colour.
@@ -119,14 +77,6 @@ const outline = layer({
   update: u => u.docChanged || u.viewportChanged || u.transactions.some(tr => tr.effects.length > 0),
 })
 
-const norm = (s: string | null) => (s ?? '').replace(/\r\n?/g, '\n')
-
-/** The edits turning `a` into `b`, range by range (one big replacement would lose the scroll place), or null when equal. */
-function edit(a: string, b: string) {
-  if (a === b) return null
-  return diffTexts(a, b, { timeout: 200 }).map(c => ({ from: c.fromA, to: c.toA, insert: b.slice(c.fromB, c.toB) }))
-}
-
 let langFor = ''
 async function render() {
   const d = props.diff
@@ -142,14 +92,11 @@ async function render() {
       state: EditorState.create({
         doc: working,
         extensions: [
-          EditorState.readOnly.of(true),
-          EditorView.editable.of(false),
-          EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': `Diff of ${props.path}` }),
+          // First: the diff's marks win over the shared code view's line padding.
+          theme,
+          ...readOnlyCode(`Diff of ${props.path}`),
           unifiedMergeView({ original, mergeControls: false, gutter: true, syntaxHighlightDeletions: true }),
           lang.of([]),
-          syntaxHighlighting(highlight),
-          theme,
           currentField,
           outline,
         ],
@@ -158,7 +105,7 @@ async function render() {
     const path = props.path
     langFor = path
     syncChunks()
-    const ext = await languageFor(path)
+    const ext = await codeLanguage(path)
     if (view && langFor === path) view.dispatch({ effects: lang.reconfigure(ext) })
     return
   }
@@ -225,7 +172,7 @@ function goTo(i: number, scroll = true) {
 /** E02-REQ-07: the next change, wrapping to the first. */
 function next() {
   const n = chunkList().length
-  if (n) goTo((current.value + 1) % n)
+  if (n) goTo(nextChange(current.value, n))
 }
 
 async function nodFile(verdict: 'accept' | 'reject') {

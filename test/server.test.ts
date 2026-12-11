@@ -1,7 +1,7 @@
 // End to end against the production build: launcher, loopback guard, WebSocket, reconnect replay.
 // Skipped when there is no build (`npm run build` first).
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -382,6 +382,58 @@ describe.runIf(BUILT)('built server', () => {
     await c.waitFor(m => m.t === 'hello' && m.project?.name === 'plain')
     expect(await c.waitFor(m => m.t === 'notice')).toEqual({ t: 'notice', text: 'Set up git in plain (no remote)' })
     await c.waitFor(m => m.t === 'changes' && m.repo === true && m.files.length === 0)
+    c.ws.close()
+  })
+
+  it('browses and reads: folders on demand, the open file live, binary, deleted, a link out refused (E03)', async () => {
+    const proj = join(projects, 'browsed')
+    mkdirSync(join(proj, 'server'), { recursive: true })
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: proj, encoding: 'utf8' })
+    git('init', '-q')
+    writeFileSync(join(proj, 'app.vue'), '<template />\n')
+    writeFileSync(join(proj, 'server', 'a.ts'), 'one\n')
+    writeFileSync(join(proj, 'img.png'), Buffer.from([0x89, 0x50, 0, 1]))
+    git('add', '.')
+    git('commit', '-qm', 'init')
+    symlinkSync('/', join(proj, 'up'))
+    const before = git('status', '--porcelain')
+    const c = client()
+    await c.opened
+    await c.waitFor(m => m.t === 'hello')
+    c.send({ t: 'open', path: proj })
+    await c.waitFor(m => m.t === 'hello' && m.project?.name === 'browsed')
+
+    c.send({ t: 'ls', dir: '' })
+    expect(await c.waitFor(m => m.t === 'ls')).toEqual({
+      t: 'ls', dir: '', project: proj,
+      entries: [{ name: 'server', kind: 'dir' }, { name: 'app.vue', kind: 'file' }, { name: 'img.png', kind: 'file' }, { name: 'up', kind: 'link-out' }],
+    })
+    c.send({ t: 'ls', dir: 'server' })
+    expect(await c.waitFor(m => m.t === 'ls')).toMatchObject({ dir: 'server', entries: [{ name: 'a.ts', kind: 'file' }] })
+    c.send({ t: 'ls', dir: 'up' })
+    expect(await c.waitFor(m => m.t === 'ls')).toMatchObject({ dir: 'up', error: 'Outside the project' })
+
+    c.send({ t: 'read', path: 'img.png' })
+    expect(await c.waitFor(m => m.t === 'read')).toEqual({ t: 'read', path: 'img.png', text: null, binary: true })
+    c.send({ t: 'read', path: 'up/etc/passwd' })
+    expect(await c.waitFor(m => m.t === 'read')).toMatchObject({ path: 'up/etc/passwd', text: null, note: 'Outside the project' })
+
+    // The open file follows the agent's edits, then says when it is deleted.
+    c.send({ t: 'read', path: 'server/a.ts' })
+    expect(await c.waitFor(m => m.t === 'read')).toEqual({ t: 'read', path: 'server/a.ts', text: 'one\n' })
+    appendFileSync(join(proj, 'server', 'a.ts'), 'two\n')
+    expect(await c.waitFor(m => m.t === 'read', 6000)).toMatchObject({ path: 'server/a.ts', text: 'one\ntwo\n' })
+    // INV-7: the same edit is in the Changes list the tree's dots come from.
+    // (The list goes out in the same poll, just before the file.)
+    expect(c.got.some(m => m.t === 'changes' && m.files.some((f: any) => f.path === 'server/a.ts'))).toBe(true)
+    rmSync(join(proj, 'server', 'a.ts'))
+    expect(await c.waitFor(m => m.t === 'read', 6000)).toEqual({ t: 'read', path: 'server/a.ts', text: null, deleted: true })
+    c.send({ t: 'read_close' })
+    writeFileSync(join(proj, 'server', 'a.ts'), 'one\n')
+    await c.waitFor(m => m.t === 'changes' && !m.files.some((f: any) => f.path === 'server/a.ts'), 6000)
+    expect(c.got.filter(m => m.t === 'read').at(-1)).toMatchObject({ deleted: true })
+    // Read-only: git and the files are as they were (but for the test's own edits, now undone).
+    expect(git('status', '--porcelain').stdout).toBe(before.stdout)
     c.ws.close()
   })
 })

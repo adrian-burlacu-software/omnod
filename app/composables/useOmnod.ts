@@ -47,8 +47,14 @@ export interface ChangedFile {
   /** it changed at the last poll */
   changing?: boolean
 }
-/** `repo: false`: the project is not a git repository. */
-export interface Changes { repo: boolean, files: ChangedFile[] }
+/** `repo: false`: the project is not a git repository. `tooMany`: too many changes to list. */
+export interface Changes { repo: boolean, files: ChangedFile[], tooMany?: boolean }
+/** One entry of a project folder (E03-REQ-01). `link-out`: a link out of the project, never opened. */
+export interface TreeEntry { name: string, kind: 'dir' | 'file' | 'link-out' }
+/** A folder's listing, or why it has none ("Can't read this folder"). */
+export type Listing = { entries: TreeEntry[] } | { error: string }
+/** The open file of the file view (E03-REQ-02): its text, or why there is none. */
+export interface OpenFile { path: string, text: string | null, binary?: boolean, deleted?: boolean, note?: string }
 /** One file's staged and working copies, for the diff view. */
 export interface Diff {
   path: string
@@ -104,6 +110,15 @@ interface State {
   nodNote: { text: string, n: number } | null
   /** why the project picker's New project was refused, shown under its name field; `n` changes each time */
   createError: { text: string, n: number } | null
+  /** the Files sheet's folders as last listed, by path ('' is the project) */
+  tree: Record<string, Listing>
+  /** the folders open in the Files sheet; they stay open while the sheet is closed */
+  expanded: Record<string, true>
+  /** the file view's tabs, in the order opened (E03-REQ-03) */
+  openFiles: string[]
+  /** the file showing in the file view, and its text once it arrives */
+  filePath: string | null
+  file: OpenFile | null
 }
 
 const state = reactive<State>({
@@ -130,6 +145,11 @@ const state = reactive<State>({
   undo: null,
   nodNote: null,
   createError: null,
+  tree: {},
+  expanded: {},
+  openFiles: [],
+  filePath: null,
+  file: null,
 })
 
 /** How long the Undo notice stays (Q1a: about 8 s; the server keeps the copy a little longer). */
@@ -208,6 +228,15 @@ function onMessage(raw: string) {
     case 'hello':
       state.helloCount++
       state.agent = m.agent
+      // Another project: its tree and open files are not the old one's.
+      if ((m.project?.path ?? null) !== (state.project?.path ?? null)) {
+        state.tree = {}
+        state.expanded = {}
+        state.openFiles = []
+        // The server dropped the old project's open file with it.
+        state.filePath = null
+        state.file = null
+      }
       state.project = m.project
       // A project opened: an old New project refusal must not come back with the picker.
       if (m.project) state.createError = null
@@ -221,6 +250,7 @@ function onMessage(raw: string) {
       if (m.changes !== undefined) state.changes = m.changes ?? null
       // A reconnect or another project: ask again for the open diff.
       if (state.diffPath) send({ t: 'diff', path: state.diffPath })
+      if (state.filePath) send({ t: 'read', path: state.filePath })
       if (state.cards[0]) say('waiting for you. ' + cardWords(state.cards[0]))
       break
     case 'agent':
@@ -288,7 +318,21 @@ function onMessage(raw: string) {
       state.themeTick++
       break
     case 'changes':
-      state.changes = { repo: !!m.repo, files: Array.isArray(m.files) ? m.files : [] }
+      state.changes = { repo: !!m.repo, files: Array.isArray(m.files) ? m.files : [], ...(m.tooMany ? { tooMany: true } : {}) }
+      break
+    case 'ls':
+      // A listing of another project (it switched meanwhile) is dropped.
+      if (typeof m.dir === 'string' && m.project === (state.project?.path ?? '')) {
+        state.tree[m.dir] = Array.isArray(m.entries) ? { entries: m.entries } : { error: typeof m.error === 'string' ? m.error : "Can't read this folder" }
+      }
+      break
+    case 'read':
+      if (m.path === state.filePath) {
+        state.file = {
+          path: m.path, text: typeof m.text === 'string' ? m.text : null,
+          ...(m.binary ? { binary: true } : {}), ...(m.deleted ? { deleted: true } : {}), ...(typeof m.note === 'string' ? { note: m.note } : {}),
+        }
+      }
       break
     case 'diff':
       if (m.path === state.diffPath) {
@@ -410,6 +454,37 @@ export function useOmnod() {
       state.diffPath = null
       state.diff = null
       send({ t: 'diff_close' })
+    },
+    /** E03-REQ-01: lists one project folder ('' is the project) into `tree`. */
+    listDir: (dir: string) => send({ t: 'ls', dir }),
+    /** Opens or closes a folder of the Files sheet; opening lists it afresh. */
+    toggleDir: (dir: string) => {
+      if (state.expanded[dir]) { delete state.expanded[dir]; return }
+      state.expanded[dir] = true
+      send({ t: 'ls', dir })
+    },
+    /** E03-REQ-02/03: shows a file in the file view, with a tab; the server resends it when it changes. */
+    showFile: (path: string) => {
+      if (!state.openFiles.includes(path)) state.openFiles.push(path)
+      if (state.filePath === path) return
+      state.file = null
+      state.filePath = path
+      send({ t: 'read', path })
+    },
+    /** The file view closed (its tabs stay). */
+    hideFile: () => {
+      if (state.filePath === null) return
+      state.filePath = null
+      state.file = null
+      send({ t: 'read_close' })
+    },
+    /** Closes a tab; returns the tab to show in its place (the next one, else the one before), or null. */
+    closeFile: (path: string): string | null => {
+      const i = state.openFiles.indexOf(path)
+      if (i === -1) return state.filePath
+      state.openFiles.splice(i, 1)
+      if (state.filePath !== path) return state.filePath
+      return state.openFiles[i] ?? state.openFiles[i - 1] ?? null
     },
     clearNotice: () => { state.notice = '' },
     /**

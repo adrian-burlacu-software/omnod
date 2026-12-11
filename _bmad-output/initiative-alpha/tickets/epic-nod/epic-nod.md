@@ -53,6 +53,7 @@ The user reviews every change from the phone, and a rejected change is gone from
 - **E02-REQ-10 — Stale diff:** IF the file changed after the phone showed the diff, THEN Omnod shall refuse the accept or reject and refresh the diff.
 - **E02-REQ-11 — New project:** WHEN the user creates a project, Omnod shall create its folder, set up git without a remote, and open it.
 - **E02-REQ-12 — Set up git:** IF an opened project is not a git repository, THEN Omnod shall set up git and tell the user.
+- **E02-REQ-13 — Change at that moment:** WHEN the user taps a frozen change card, the phone shall show the file's diff as it was at that turn's end.
 
 ## Story Coverage Matrix
 
@@ -61,6 +62,7 @@ The user reviews every change from the phone, and a rejected change is gone from
 | **S1** | Watch the changes: changed files from git and a live diff in CodeMirror | E02-REQ-01..04 | INV-7 | OKR-1 |
 | **S2** | Nod: accept or reject a whole file or each change, with next change | E02-REQ-05..10 | INV-3, INV-4 | OKR-1 |
 | **S3** | Start a project: a new folder with git, and git set up by itself for a folder without it | E02-REQ-11, E02-REQ-12 | — | OKR-1 |
+| **S4** | Change at that moment: a change card opens the diff it counted, even after commits | E02-REQ-13 | INV-7 | OKR-1 |
 
 ## Done when
 
@@ -86,6 +88,7 @@ The user reviews every change from the phone, and a rejected change is gone from
 - Decision: 2026-12-11 — the user added starting a new project to this epic: a new project folder from the project picker, which Omnod sets up as a git repository with no remote.
 - Decision: 2026-12-11 — OQ-1 Reject without git, by the user: review relies on git. A new project gets `git init`, with no remote. An existing folder that is not a git repository gets the same setup when opened, without asking; the phone tells the user (the user: review needs git, so no confirmation).
 - Decision: 2026-12-11 — accepting stages in git (the user): changes since the last review are the unstaged ones; rejecting restores from the staged copy; committing stays the user's call.
+- Decision: 2026-12-11 — the user asked that a change card open the diff as it was at that turn's end, even after commits: Omnod stores the staged and working texts as git objects (`hash-object -w`, no refs, no index) and the card keeps their ids; snapshots git later prunes read "This version is no longer available". Story 4, built after Read the code's story 1.
 - Decision: 2026-12-11 — OQ-2 Review grain, by the user: both. Accept or reject the whole file, or each change inside it.
   - No list of changes. At the top of the file view: accept and reject for the whole file.
   - Near them: a "next change" button that jumps to the following change in the file, with accept and reject for that change beside it.
