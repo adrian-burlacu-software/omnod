@@ -82,3 +82,16 @@ Proot quirks: none in the protocol itself. Pipes, line buffering, control messag
 
 Open question answer: yes, real token deltas stream over proot's pipes. They arrived as 7 to 13 `text_delta` events per reply, a few words each, spaced 10 to 70 ms apart (example: 0.15 s from first to last delta for a short reply), not as one whole message. Deltas already in flight still arrive for about 0.15 s after the interrupt is sent.
 - Decision: 2026-12-11 — Node.js runs on the phone from the official nodejs.org linux-arm64 build (v26.15.0, bundled OpenSSL) in `~/.local/lib/node`, linked into `~/.local/bin`; Arch's `nodejs` package needs OpenSSL 4 and was removed.
+
+### Node rerun (2026-12-11)
+
+Same four checks, ported to Node with only `node:child_process` `spawn` (pipes, no pty) and `node:readline`; same command, haiku, $0.50 cap. Script `/tmp/claude-1000/-home-omarchy/e61788fd-8318-4435-83fd-08d3a062ec4e/scratchpad/spike/spike.mjs`, log `node-run/events.jsonl` beside it (110 events in, 9.5 s, $0.0015). Versions: Node.js v26.15.0 (nodejs.org build in `~/.local/bin`), Claude Code 2.1.345.
+
+| Check | Result |
+|---|---|
+| 1 Streamed events | Pass: `text_delta` stream events and `content_block_start` tool_use arrive separately from whole `assistant` messages |
+| 2 Permission answers | Pass: allow, then `hello.txt` exists; deny, then `denied.txt` absent |
+| 3 Interrupt | Pass: `control_response` 0.03 s after the interrupt, result `error_during_execution`; next prompt answered `ok` in the same process |
+| 4 Own login | Pass: env inherited unchanged, no key set, no files read |
+
+Differences from Python: none in the protocol or message shapes. Node starts and runs fine from the official build. Delta batching varies run to run (the first reply's four deltas landed within 10 ms); about 10 in-flight deltas still arrived after the interrupt before it took effect.

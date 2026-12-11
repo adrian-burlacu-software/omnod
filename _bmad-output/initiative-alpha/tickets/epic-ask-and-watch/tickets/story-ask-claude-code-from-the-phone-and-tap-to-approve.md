@@ -73,3 +73,4 @@ Verify: On the phone, in a mode that asks before edits, ask Claude Code to creat
 - Decision: 2026-12-11 — OQ-4 settled by the UX system (ux-system-omnod-alpha); story 1 builds Chat, the header, the prompt bar, permission/question and error cards, and the project picker from it.
 - High risk; one check beyond the criteria: run the production build on the phone, not the dev server, and confirm the desktop stays responsive.
 - Decision: 2026-12-11 — from the spike: an interrupted turn ends with an `error_during_execution` result; the phone shows it as stopped, not as a failure.
+- Decision: 2026-12-11 — from the Node spike rerun: a few streamed words already in flight still arrive just after an interrupt; the phone shows them before the stopped line rather than dropping them.
