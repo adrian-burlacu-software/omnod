@@ -1,7 +1,7 @@
 // End to end against the production build: launcher, loopback guard, WebSocket, reconnect replay.
 // Skipped when there is no build (`npm run build` first).
-import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -263,5 +263,44 @@ describe.runIf(BUILT)('built server', () => {
     b.send({ t: 'resume', id: 'not-here' })
     expect((await b.waitFor(m => m.t === 'error')).message).toBe('That session is not in this project.')
     b.ws.close()
+  })
+
+  it('watches the changes: an outside edit arrives as changes, the open diff updates, one change card (E02)', async () => {
+    const proj = join(projects, 'watched')
+    mkdirSync(proj)
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: proj })
+    git('init', '-q')
+    writeFileSync(join(proj, 'a.ts'), 'one\n')
+    git('add', '.')
+    git('commit', '-qm', 'init')
+    const c = client()
+    await c.opened
+    await c.waitFor(m => m.t === 'hello')
+    c.send({ t: 'open', path: proj })
+    await c.waitFor(m => m.t === 'hello' && m.project?.name === 'watched')
+    await c.waitFor(m => m.t === 'changes' && m.repo === true && m.files.length === 0)
+
+    // INV-7: an edit from outside Omnod, as from a terminal, shows without a reload.
+    appendFileSync(join(proj, 'a.ts'), 'two\n')
+    const ch = await c.waitFor(m => m.t === 'changes' && m.files.length === 1, 6000)
+    expect(ch.files[0]).toMatchObject({ path: 'a.ts', status: 'modified', add: 1, del: 0 })
+    const card = await c.waitFor(m => m.t === 'item' && m.item.k === 'change')
+    expect(card.item.path).toBe('a.ts')
+
+    c.send({ t: 'diff', path: 'a.ts' })
+    expect(await c.waitFor(m => m.t === 'diff')).toMatchObject({ path: 'a.ts', staged: 'one\n', working: 'one\ntwo\n' })
+    appendFileSync(join(proj, 'a.ts'), 'three\n')
+    expect(await c.waitFor(m => m.t === 'diff', 6000)).toMatchObject({ path: 'a.ts', working: 'one\ntwo\nthree\n' })
+    // Still one card for the file.
+    await c.waitFor(m => m.t === 'changes' && m.files[0]?.add === 2)
+    expect(c.got.filter(m => m.t === 'item' && m.item.k === 'change')).toHaveLength(1)
+
+    c.send({ t: 'diff', path: '../../etc/passwd' })
+    expect((await c.waitFor(m => m.t === 'error')).message).toMatch(/outside the project/)
+    c.got.length = 0
+    c.send({ t: 'recheck' })
+    const h = await c.waitFor(m => m.t === 'hello')
+    expect(h.changes.files.map((f: any) => f.path)).toEqual(['a.ts'])
+    c.ws.close()
   })
 })

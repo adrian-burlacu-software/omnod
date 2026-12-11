@@ -5,6 +5,7 @@ import { basename, resolve } from 'node:path'
 import { findClaude, probeAgent, type AgentState } from './claude'
 import { ClaudeSession, isMode, newId, validModel, restoreItems, type Item, type Wire } from './session'
 import { hub } from './hub'
+import { changeWatcher } from './changes'
 import { loadAgentSettings, loadSessions, loadTranscript, markGone, recordSession, saveAgentSettings, saveTranscript, touch, type SessionEntry } from './store'
 
 /** The one agent of the alpha; settings are kept per agent. */
@@ -62,8 +63,16 @@ export function helloMessage() {
     ...(s ? s.snapshot() : { items: [], cards: [], busy: false, ended: false, info: null }),
     sessions: sessionList(),
     sessionId: s?.sessionId ?? null,
+    changes: changeWatcher.snapshot(),
   }
 }
+
+// Q2a: a file that changed during the session gets one change card in its stream.
+changeWatcher.on('fresh', (paths: string[]) => {
+  const s = currentSession()
+  if (!s || s.gone) return
+  for (const p of paths) s.noteChange(p)
+})
 
 function broadcastSessions() {
   hub.broadcast({ t: 'sessions', sessions: sessionList(), sessionId: currentSession()?.sessionId ?? null })
@@ -212,6 +221,7 @@ export function openProject(rawPath: unknown): string | null {
     sessions.delete(prev.cwd)
   }
   current = cwd
+  changeWatcher.setRoot(cwd)
   const existing = sessions.get(cwd)
   if (!existing || !existing.alive) {
     // Show the project, but do not start an agent that cannot work.
@@ -281,4 +291,5 @@ export function stopAll() {
   for (const s of sessions.values()) s.stop()
   sessions.clear()
   current = null
+  changeWatcher.setRoot(null)
 }

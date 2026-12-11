@@ -13,6 +13,7 @@ export type Item =
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
+  | { k: 'change', id: number, path: string }
 export type Card =
   | { id: string, kind: 'permission', tool: string, summary: string, plan?: string }
   | { id: string, kind: 'question', questions: Question[] }
@@ -32,6 +33,31 @@ export interface SessionInfo {
 
 /** A session Omnod started in this project (E01-REQ-17). Times are ms since the epoch. */
 export interface SessionEntry { id: string, started: number, lastActive: number, label: string, gone?: boolean }
+
+/** A file whose working copy differs from git's staged copy (E02-REQ-01). */
+export interface ChangedFile {
+  path: string
+  /** `added`: new and untracked */
+  status: 'modified' | 'added' | 'deleted'
+  add: number
+  del: number
+  /** binary or too large: no counts, no diff */
+  binary?: boolean
+  /** it changed at the last poll */
+  changing?: boolean
+}
+/** `repo: false`: the project is not a git repository. */
+export interface Changes { repo: boolean, files: ChangedFile[] }
+/** One file's staged and working copies, for the diff view. */
+export interface Diff {
+  path: string
+  status: ChangedFile['status'] | 'clean'
+  staged: string | null
+  working: string | null
+  binary?: boolean
+  /** no diff to show, and why ("Not a git repository") */
+  note?: string
+}
 
 interface State {
   connected: boolean
@@ -56,6 +82,11 @@ interface State {
   sessions: SessionEntry[]
   /** the showing session's id, null until a fresh one reports it */
   sessionId: string | null
+  /** the open project's changed files; null until the server's first look */
+  changes: Changes | null
+  /** the open diff's file, and its copies once they arrive */
+  diffPath: string | null
+  diff: Diff | null
 }
 
 const state = reactive<State>({
@@ -75,6 +106,9 @@ const state = reactive<State>({
   themeTick: 0,
   sessions: [],
   sessionId: null,
+  changes: null,
+  diffPath: null,
+  diff: null,
 })
 
 let ws: WebSocket | null = null
@@ -121,6 +155,9 @@ function onMessage(raw: string) {
       state.info = m.info ?? null
       state.sessions = Array.isArray(m.sessions) ? m.sessions : []
       state.sessionId = m.sessionId ?? null
+      if (m.changes !== undefined) state.changes = m.changes ?? null
+      // A reconnect or another project: ask again for the open diff.
+      if (state.diffPath) send({ t: 'diff', path: state.diffPath })
       if (state.cards[0]) say('waiting for you. ' + cardWords(state.cards[0]))
       break
     case 'agent':
@@ -177,6 +214,12 @@ function onMessage(raw: string) {
       break
     case 'theme':
       state.themeTick++
+      break
+    case 'changes':
+      state.changes = { repo: !!m.repo, files: Array.isArray(m.files) ? m.files : [] }
+      break
+    case 'diff':
+      if (m.path === state.diffPath) state.diff = { path: m.path, status: m.status, staged: m.staged ?? null, working: m.working ?? null, binary: !!m.binary, ...(typeof m.note === 'string' ? { note: m.note } : {}) }
       break
   }
 }
@@ -248,6 +291,18 @@ export function useOmnod() {
     resume: (id: string) => send({ t: 'resume', id }),
     newSession: () => send({ t: 'new_session' }),
     recheck: () => send({ t: 'recheck' }),
+    /** E02-REQ-03: the server sends the file's copies now and whenever it changes. */
+    openDiff: (path: string) => {
+      if (state.diffPath !== path) state.diff = null
+      state.diffPath = path
+      send({ t: 'diff', path })
+    },
+    closeDiff: () => {
+      if (state.diffPath === null) return
+      state.diffPath = null
+      state.diff = null
+      send({ t: 'diff_close' })
+    },
     clearNotice: () => { state.notice = '' },
   }
 }

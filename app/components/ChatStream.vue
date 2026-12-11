@@ -5,7 +5,7 @@ import type { Card, Item } from '~/composables/useOmnod'
 
 const props = defineProps<{ items: readonly Item[], cards: readonly Card[], ended: boolean, empty: string, epoch: number, connected: boolean }>()
 const emit = defineEmits<{
-  allow: [id: string], deny: [id: string], answer: [id: string, answers: Record<string, string>], restart: []
+  allow: [id: string], deny: [id: string], answer: [id: string, answers: Record<string, string>], restart: [], diff: [path: string]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
@@ -30,7 +30,11 @@ onMounted(() => {
 })
 onBeforeUnmount(() => ro?.disconnect())
 
-const lastId = () => props.items.at(-1)?.id ?? -1
+// Start again sits on the last line of the session; change cards that arrive after it end do not count.
+const lastId = () => {
+  for (let i = props.items.length - 1; i >= 0; i--) if (props.items[i]!.k !== 'change') return props.items[i]!.id
+  return -1
+}
 
 // Pinch to zoom the chat text only (the page itself does not zoom). One finger still scrolls.
 const zoom = useChatScale()
@@ -86,6 +90,7 @@ function onUp(e: PointerEvent) {
         v-for="it in items" :key="it.id" :item="it"
         :can-restart="ended && it.id === lastId()"
         @restart="emit('restart')"
+        @diff="p => emit('diff', p)"
       />
       <template v-for="c in cards" :key="`${c.id}:${epoch}`">
         <PermissionCard

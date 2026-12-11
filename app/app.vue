@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The Chat surface (EXPERIENCE.md option E, alpha scope): header, stream, cards, prompt bar, project picker.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 type View = 'chat' | 'projects' | 'sessions' | 'settings'
+type Go = View | 'changes'
 
 const omnod = useOmnod()
 const s = omnod.state
@@ -23,6 +24,44 @@ const agentOpen = computed({
   set: (o: boolean) => { if (o) layer.value = 'agent'; else if (layer.value === 'agent') layer.value = null },
 })
 const view = computed<View>(() => overlay.value ?? (s.project ? 'chat' : 'projects'))
+// The Changes sheet over chat, and above it a file's diff at full width (Q1b). Each has a history
+// entry, so Android back and ‹ step from the diff to the list to chat.
+const sheet = ref(false)
+const menuView = computed<Go>(() => (!overlay.value && (sheet.value || s.diffPath) ? 'changes' : view.value))
+const changeCount = computed(() => s.changes?.repo ? s.changes.files.length : null)
+const diffFile = computed(() => s.changes?.files.find(f => f.path === s.diffPath) ?? null)
+/** History entries above chat: a full-screen view, or the sheet and maybe its diff. */
+const depth = () => (overlay.value ? 1 : 0) + (sheet.value ? 1 : 0) + (s.diffPath ? 1 : 0)
+/** Steps back to chat, then runs `then`. */
+function unwind(then?: () => void) {
+  const n = depth()
+  if (!n) { then?.(); return }
+  if (then) {
+    const after = () => { window.removeEventListener('popstate', after); then() }
+    window.addEventListener('popstate', after)
+  }
+  history.go(-n)
+}
+const back = () => history.back()
+function openChanges() {
+  if (s.diffPath) { history.back(); return } // the list is the entry under the diff
+  if (overlay.value) {
+    history.replaceState({ omnod: 'changes' }, '')
+    overlay.value = null
+  } else if (!sheet.value) {
+    history.pushState({ omnod: 'changes' }, '')
+  }
+  sheet.value = true
+}
+/** From the list or a change card: the diff opens over chat, with the list under it for ‹ back. */
+function openDiff(path: string) {
+  if (overlay.value) return
+  if (!sheet.value) history.pushState({ omnod: 'changes' }, '')
+  sheet.value = true
+  if (s.diffPath) history.replaceState({ omnod: 'diff', path }, '')
+  else history.pushState({ omnod: 'diff', path }, '')
+  omnod.openDiff(path)
+}
 const waiting = computed(() => s.cards.length > 0)
 const working = computed(() => s.busy && !waiting.value)
 
@@ -42,10 +81,11 @@ const emptyText = computed(() => {
   return `Ask Claude about ${s.project?.name ?? 'this project'}.`
 })
 
-function go(v: View) {
-  if (v === 'chat') {
-    if (overlay.value) history.back()
-  } else if (overlay.value !== v) {
+function go(v: Go) {
+  if (v === 'changes') openChanges()
+  else if (v === 'chat') unwind()
+  else if (sheet.value || s.diffPath) unwind(() => go(v))
+  else if (overlay.value !== v) {
     if (overlay.value) history.replaceState({ omnod: v }, '')
     else history.pushState({ omnod: v }, '')
     overlay.value = v
@@ -60,6 +100,8 @@ function pick(path: string) {
 // A successful open replaces the project; leave the picker.
 watch(() => s.project?.path, (p, old) => {
   if (p && p !== old && overlay.value === 'projects') history.back()
+  // Another project: its changes are not the old one's.
+  else if (p !== old && (sheet.value || s.diffPath)) unwind()
 })
 
 // Flow 3: a resumed or new session replaces the one showing; leave the list for the chat.
@@ -90,7 +132,15 @@ watch(layer, (now, was) => {
 })
 function onPop() {
   if (layer.value) { layer.value = null; return }
-  if (overlay.value && history.state?.omnod !== overlay.value) overlay.value = null
+  const st = history.state?.omnod
+  if (st === 'diff' && typeof history.state.path === 'string') {
+    sheet.value = true
+    if (s.diffPath !== history.state.path) omnod.openDiff(history.state.path)
+  } else {
+    omnod.closeDiff()
+    sheet.value = st === 'changes'
+  }
+  if (overlay.value && st !== overlay.value) overlay.value = null
 }
 
 // Recolour without a reload on `theme` messages, focus and reconnects.
@@ -119,16 +169,29 @@ function closeMenuOnOutside(e: PointerEvent) {
   if (agentOpen.value && !t.closest('.agent-pop') && !t.closest('[aria-controls="agent-pop"]')) agentOpen.value = false
 }
 
+// Sheets and the diff start under the header, however tall it is (large fonts, the connection bar).
+const shell = ref<HTMLElement | null>(null)
+let headRo: ResizeObserver | null = null
+function measureHead() {
+  const h = shell.value?.querySelector<HTMLElement>(':scope > .header')
+  if (h && shell.value) shell.value.style.setProperty('--top-h', `${h.offsetTop + h.offsetHeight}px`)
+}
+watch(() => s.connected, () => nextTick(measureHead))
+
 onMounted(() => {
+  const h = shell.value?.querySelector<HTMLElement>(':scope > .header')
+  if (h) { headRo = new ResizeObserver(measureHead); headRo.observe(h) }
+  measureHead()
   window.addEventListener('popstate', onPop)
   document.addEventListener('pointerdown', closeMenuOnOutside)
 })
 onBeforeUnmount(() => {
+  headRo?.disconnect()
   window.removeEventListener('popstate', onPop)
   document.removeEventListener('pointerdown', closeMenuOnOutside)
 })
 
-function onGo(v: View) {
+function onGo(v: Go) {
   if (history.state?.omnod === 'menu') {
     // The menu's history entry is dropped when it closes; navigate after that.
     const after = () => { window.removeEventListener('popstate', after); go(v) }
@@ -140,7 +203,7 @@ function onGo(v: View) {
 </script>
 
 <template>
-  <div class="shell">
+  <div ref="shell" class="shell">
     <ConnectionBar v-if="!s.connected && s.everConnected" />
     <AppHeader
       v-model:menu-open="menuOpen"
@@ -148,7 +211,8 @@ function onGo(v: View) {
       :project="s.project?.name ?? null"
       :working="working"
       :waiting="waiting"
-      :view="view"
+      :changes="changeCount"
+      :view="menuView"
       @go="onGo"
     />
     <AgentPopover
@@ -199,6 +263,7 @@ function onGo(v: View) {
         @deny="omnod.deny"
         @answer="omnod.answer"
         @restart="omnod.restart()"
+        @diff="openDiff"
       >
         <template #empty>
           <SessionList
@@ -230,6 +295,20 @@ function onGo(v: View) {
         @stop="omnod.stop()"
       />
     </template>
+    <LazyDiffView
+      v-if="s.diffPath && !overlay"
+      :path="s.diffPath"
+      :diff="s.diff"
+      :file="diffFile"
+      @back="back"
+    />
+    <ChangesSheet
+      v-else-if="sheet && !overlay"
+      :changes="s.changes"
+      :project="s.project?.name ?? null"
+      @open="openDiff"
+      @close="back"
+    />
     <div class="sr-only" aria-live="polite" role="status">{{ s.announce }}</div>
   </div>
 </template>

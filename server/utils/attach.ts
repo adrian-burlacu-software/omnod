@@ -1,52 +1,23 @@
 // Project files for the `@` picker, and the safe read of one attachment (E01-REQ-10).
 // Only regular text files whose realpath is inside the open project's realpath; nothing else.
-import { spawn } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { git, gitPrefix, pathInside as inside, splitNul as splitZ } from './git'
 
 export const MAX_FILES = 5000
 export const MAX_ATTACHMENT_BYTES = 256 * 1024
 export const MAX_ATTACHMENTS = 10
 const SKIP_DIRS = new Set(['.git', 'node_modules'])
 
-/** Runs git with arguments (no shell); resolves stdout, or null on any failure. */
-function git(cwd: string, args: string[], timeoutMs = 10000): Promise<string | null> {
-  return new Promise((done) => {
-    let out = ''
-    let finished = false
-    const finish = (v: string | null) => { if (!finished) { finished = true; clearTimeout(timer); done(v) } }
-    let child
-    try {
-      child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] })
-    } catch {
-      return done(null)
-    }
-    const timer = setTimeout(() => { child.kill('SIGTERM'); finish(null) }, timeoutMs)
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      if (out.length > 8 * 1024 * 1024) { child.kill('SIGTERM'); finish(null) }
-    })
-    child.on('error', () => finish(null))
-    child.on('close', code => finish(code === 0 ? out : null))
-  })
-}
-
-const splitZ = (s: string) => s.split('\0').filter(Boolean)
-
-/** A path git printed, kept only if it stays inside the project (no `..`, not absolute). */
-const inside = (p: string) => !!p && !isAbsolute(p) && !p.split(/[\\/]/).includes('..')
-
 /**
  * The project's git-changed files (modified, added, untracked), relative to `root`, in git's order.
  * Null outside a git repo. Paths come from `git status --porcelain -z`.
  */
 export async function changedFiles(root: string): Promise<string[] | null> {
-  const prefix = await git(root, ['rev-parse', '--show-prefix'])
-  if (prefix === null) return null
+  const pre = await gitPrefix(root)
+  if (pre === null) return null
   const out = await git(root, ['status', '--porcelain', '-z', '--untracked-files=all', '--', '.'])
   if (out === null) return null
-  const pre = prefix.trim()
   const entries = splitZ(out)
   const files: string[] = []
   for (let i = 0; i < entries.length; i++) {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 
-const props = defineProps<{ view: 'chat' | 'projects' | 'sessions' | 'settings' }>()
-const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'sessions' | 'settings'] }>()
+const props = defineProps<{ view: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' }>()
+const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes'] }>()
 const open = defineModel<boolean>('open', { default: false })
 const opener = ref<HTMLButtonElement | null>(null)
 const list = ref<HTMLUListElement | null>(null)
@@ -16,7 +16,7 @@ watch(open, async (o) => {
   }
 })
 
-function go(v: 'chat' | 'projects' | 'sessions' | 'settings') {
+function go(v: 'chat' | 'projects' | 'sessions' | 'settings' | 'changes') {
   open.value = false
   emit('go', v)
 }
@@ -46,6 +46,11 @@ function onKey(e: KeyboardEvent) {
     <li role="none">
       <button role="menuitem" :aria-current="props.view === 'chat' ? 'true' : undefined" @click="go('chat')">
         <span>Chat</span><span aria-hidden="true">⌂</span>
+      </button>
+    </li>
+    <li role="none">
+      <button role="menuitem" :aria-current="props.view === 'changes' ? 'true' : undefined" @click="go('changes')">
+        <span>Changes</span><span aria-hidden="true">±</span>
       </button>
     </li>
     <li role="none">

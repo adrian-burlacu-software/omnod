@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
 import { basename } from 'node:path'
+import { pathInside } from './git'
 import { normalize, parseLine, type AgentCommand, type AgentModel, type Question, type UiEvent } from './normalize'
 
 /** The spike's arguments plus the starting mode (E01-REQ-11); no model, settings or tool overrides. */
@@ -58,6 +59,8 @@ export type Item =
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
+  /** A change card: one per changed file per session; its counts come live from `changes`. */
+  | { k: 'change', id: number, path: string }
 
 export type Card =
   /** `plan` is set for ExitPlanMode: Claude has a plan and wants to start (always a card). */
@@ -106,6 +109,7 @@ export function restoreItems(raw: readonly Record<string, unknown>[]): Item[] {
       case 'note': out.push(r.tone === 'error' ? { k: 'note', id, text: str(r.text), tone: 'error' } : { k: 'note', id, text: str(r.text) }); break
       case 'stopped': out.push({ k: 'stopped', id }); break
       case 'error': out.push({ k: 'error', id, title: str(r.title, 200), detail: str(r.detail, 2000) }); break
+      case 'change': if (typeof r.path === 'string' && r.path.length <= 4096 && pathInside(r.path)) out.push({ k: 'change', id, path: r.path }); break
     }
   }
   return out
@@ -290,6 +294,16 @@ export class ClaudeSession extends EventEmitter {
     this.items.push(item)
     this.emitWire({ t: 'item', item })
     return item
+  }
+
+  /**
+   * A change card for `path`, once per path in this session's own items (Q2a): placed where Omnod
+   * first sees the file change. Returns false when the session already has one.
+   */
+  noteChange(path: string): boolean {
+    if (this.items.some((i, n) => n >= this.ownFrom && i.k === 'change' && i.path === path)) return false
+    this.push({ k: 'change', id: newId(), path })
+    return true
   }
 
   /**

@@ -17,6 +17,7 @@ export default defineWebSocketHandler({
       return
     }
     hub.add(peer)
+    changeWatcher.sync()
     await refreshAgent()
     hub.send(peer, helloMessage())
   },
@@ -33,10 +34,14 @@ export default defineWebSocketHandler({
 
   close(peer) {
     hub.remove(peer.id)
+    changeWatcher.unsubscribe(peer.id)
+    changeWatcher.sync()
   },
 
   error(peer) {
     hub.remove(peer.id)
+    changeWatcher.unsubscribe(peer.id)
+    changeWatcher.sync()
   },
 })
 
@@ -116,6 +121,13 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       if (err) fail(err)
       break
     }
+    case 'diff':
+      // E02-REQ-03: this phone gets the file's staged and working copies now and on every change.
+      await changeWatcher.subscribe(peer, m.path)
+      break
+    case 'diff_close':
+      changeWatcher.unsubscribe(peer.id)
+      break
     case 'recheck':
       refreshAgent(true).then(() => hub.send(peer, helloMessage()))
       break
