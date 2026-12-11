@@ -8,7 +8,9 @@ invariants: [INV-1, INV-2, INV-5, INV-6, INV-8, INV-9]
 sources:
   - _bmad-output/initiative-alpha/initiative-alpha.md
   - _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md
-companions: []
+companions:
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 after: []
 refined: false
 risk: high
@@ -92,7 +94,7 @@ The user asks Claude Code for a change from the phone and sees it through withou
 
 - Saved from the PRD: command `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`; plain `child_process`, no `node-pty`; Nuxt with Vue; run Nuxt's production server on the phone.
 - Saved from the PRD: alpha agent features are modes (auto default), project file attachments, dictation, stop, resume, model chooser, slash commands.
-- Open question: OQ-4 Panes on a phone, settled by UX design before this epic's interface.
+- Decision: 2026-12-11 — OQ-4 settled: _bmad-output/initiative-alpha/ux-system-omnod-alpha/ux-system-omnod-alpha.md (chat home with change cards, files sheet left, changes sheet right, ☰ menu).
 - Parked: a raw output view, maybe; not a hard rule.
 - Parked: OKR-1 — judged by the user's verdict after a week with the whole alpha; no requirement or usage log measures it here.
 - Decision: 2026-12-11 — story order: the spike, then S1, S2, S3; S2 and S3 build on S1's base.

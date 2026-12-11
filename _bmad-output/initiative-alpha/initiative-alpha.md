@@ -7,6 +7,8 @@ sources:
   - README.md
 companions:
   - _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 risk: high
 ---
 
@@ -79,5 +81,5 @@ The user works comfortably with their coding agent from the phone, without openi
 - Open question: OQ-1 Reject without git, for E02 at its start.
 - Open question: OQ-2 Review grain (per file or per change inside a file), for E02 at its start.
 - Open question: OQ-3 Remote access from another device, for the user before use off the phone.
-- Open question: OQ-4 Panes on a phone, for UX design before E01's interface.
+- Decision: 2026-12-11 — OQ-4 settled by the UX system: _bmad-output/initiative-alpha/ux-system-omnod-alpha/ux-system-omnod-alpha.md.
 - Decision: 2026-12-11 — epic split adopted verbatim from the PRD Epic map, in its order, E01 first.

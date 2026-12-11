@@ -6,7 +6,9 @@ parent: epic-ask-and-watch
 covers: [E01-REQ-17, E01-REQ-18]
 okrs: [OKR-1]
 invariants: [INV-6]
-context: []
+context:
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 after: [1, 2]
 refined: true
 hitl: false
@@ -42,5 +44,7 @@ Verify: Start a session, restart Omnod, resume the session, and ask about the ea
 
 ## References
 
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md#state-patterns, #key-flows
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md, section Components
 - parent — _bmad-output/initiative-alpha/tickets/epic-ask-and-watch/epic-ask-and-watch.md, section Requirements
 - prd — _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md, section Deferred decisions and risks (Resume after restart)

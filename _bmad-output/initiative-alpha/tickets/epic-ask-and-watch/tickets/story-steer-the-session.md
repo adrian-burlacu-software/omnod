@@ -6,7 +6,9 @@ parent: epic-ask-and-watch
 covers: [E01-REQ-08, E01-REQ-09, E01-REQ-10, E01-REQ-11, E01-REQ-12, E01-REQ-13, E01-REQ-14, E01-REQ-15, E01-REQ-16]
 okrs: [OKR-1]
 invariants: [INV-1, INV-2]
-context: []
+context:
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 after: [1]
 refined: true
 hitl: false
@@ -57,9 +59,11 @@ Verify: On the phone, dictate a prompt with a file attached, switch the mode and
 
 ## References
 
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md#component-patterns, #interaction-rules, #accessibility-floor
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md, section Components
 - parent — _bmad-output/initiative-alpha/tickets/epic-ask-and-watch/epic-ask-and-watch.md, section Requirements
 - prd — _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md, section Scope and non-goals (Feature parity)
 
 ## Notes
 
-- Open question: where the agents quickview sits on the phone, settled by the UX design for OQ-4.
+- Decision: 2026-12-11 — the agents quickview is a pop-over from the header's agent icon (UX system, Information architecture).

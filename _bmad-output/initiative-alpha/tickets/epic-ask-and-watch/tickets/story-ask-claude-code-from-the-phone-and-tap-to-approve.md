@@ -6,7 +6,10 @@ parent: epic-ask-and-watch
 covers: [E01-REQ-01, E01-REQ-02, E01-REQ-03, E01-REQ-04, E01-REQ-05, E01-REQ-06, E01-REQ-07]
 okrs: [OKR-1]
 invariants: [INV-1, INV-5, INV-6, INV-8, INV-9]
-context: []
+context:
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/wireframes/panes.html
 after: [4]
 refined: true
 hitl: false
@@ -61,8 +64,12 @@ Verify: On the phone, in a mode that asks before edits, ask Claude Code to creat
 - parent — _bmad-output/initiative-alpha/tickets/epic-ask-and-watch/epic-ask-and-watch.md, section Requirements
 - spike — _bmad-output/initiative-alpha/tickets/epic-ask-and-watch/tickets/spike-structured-mode-under-proot.md, section Notes
 - prd — _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md, section Journeys (UJ-1)
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md, sections Colors and Components
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md#information-architecture, #state-patterns, #interaction-rules, #accessibility-floor, #key-flows
+- design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/wireframes/panes.html, option E
 
 ## Notes
 
-- Unknown: Waits on the phone layout (OQ-4) from UX design in a fresh chat; its DESIGN and EXPERIENCE files join references and context.
+- Decision: 2026-12-11 — OQ-4 settled by the UX system (ux-system-omnod-alpha); story 1 builds Chat, the header, the prompt bar, permission/question and error cards, and the project picker from it.
 - High risk; one check beyond the criteria: run the production build on the phone, not the dev server, and confirm the desktop stays responsive.
+- Decision: 2026-12-11 — from the spike: an interrupted turn ends with an `error_during_execution` result; the phone shows it as stopped, not as a failure.

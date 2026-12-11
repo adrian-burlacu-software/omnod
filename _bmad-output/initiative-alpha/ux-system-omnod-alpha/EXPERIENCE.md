@@ -1,0 +1,111 @@
+---
+title: "Omnod alpha: experience"
+status: final
+updated: "2026-12-11"
+---
+
+# Omnod alpha: experience
+
+How Omnod is laid out and behaves on a phone, for every alpha epic. On any conflict with a mockup, this file wins.
+
+## Information architecture
+
+Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, never side-by-side splits.
+
+| Surface | Pane (PRD) | How you get there | What it holds |
+|---|---|---|---|
+| **Chat** (home) | Chat | Start; ‹ back; ☰ Chat; swipe a sheet closed | The conversation, tool steps, permission and question cards, and one **change card** per changed file |
+| **Changes sheet** (right) | Git changes | Tap a change card; swipe in from the right edge; ☰ Changes | Every change since the last review as a live diff, with Accept and Reject; the only place to accept or reject |
+| **Files sheet** (left) | Project structure | Swipe in from the left edge; ☰ Files | The project tree; changed files carry a live dot |
+| **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet; ☰ an open file | One file at full width, with tabs for every open file and a ‹ back button |
+| **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state, mode, model, "allow all" switch and stop |
+| **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes or any open file, so the user never flicks through sheets to get somewhere |
+
+**Persistent chrome:**
+- **Header:** the agent icon (moves while working, still when waiting) at left, the project name, a live-change count, and ☰ at right.
+- **Prompt bar** at the bottom of Chat: agent chooser, the text box (keyboard or dictation) and the mic.
+
+**Change cards in the stream:**
+- A change card shows only the file name, the lines added and removed (`+4 −1`), and a live dot while the file is changing. It never shows the diff itself.
+- Tapping a change card opens the Changes sheet scrolled to that file's diff and briefly outlines it.
+
+**Stacking:** at most one sheet, pop-over or menu is open at a time; opening one closes the others. The file view sits above Chat; sheets and the menu open above both.
+
+## Component patterns
+
+- **Permission and question cards** always appear at the end of the stream and stay until answered; the agent waits (INV-1).
+- **Allow all** is off when a session starts; while on, each auto-allowed request leaves an `allowed: …` line in the stream (INV-2).
+- **Change cards** appear once per changed file and update in place as the file changes; tapping one opens the Changes sheet at that file.
+- **Accept and Reject** exist only in the Changes sheet.
+- **The agent icon** is the only activity indicator: no spinners, no progress bars.
+- **Open files** stay in the file view's tabs until closed.
+
+## State patterns
+
+| Situation | What the phone shows |
+|---|---|
+| Agent working | Icon bobs; reply text streams in word by word |
+| Agent waiting for the user | Icon still; a permission or question card at the end of the stream |
+| User stopped a turn | A quiet `stopped` line, not an error |
+| Agent crashed mid-turn | Error card: "session ended", the agent's last error, Start again |
+| Agent not installed | A plain message in chat that Claude Code was not found; no install button (INV-5) |
+| Agent not signed in | "Sign in with Claude Code itself"; nothing else (INV-6) |
+| No project open | Chat opens on the project picker |
+| No changes | Changes sheet: "No changes since the last review" |
+| Server unreachable | Connection bar, `reconnecting…`; the prompt bar is disabled until the server is back |
+| Resumed session gone | "This session can't be resumed" in place of the conversation |
+
+## Interaction rules
+
+- **Touch:** tap, edge swipe for sheets, ☰ for direct jumps; every target at least 44px.
+- **Android back** closes the topmost layer first (menu or pop-over, then sheet, then file view) and leaves Omnod only from Chat.
+- **Mic:** uses the browser's speech recognition when available (one tap; the browser may send audio to its speech service, Google's in Chrome). Where the browser lacks it (Brave has historically disabled it), the mic focuses the prompt so the keyboard's own mic can be used.
+- **Reject:** acts at once and shows **Undo** for a few seconds; Undo puts the change back exactly. Accept acts at once without Undo.
+- **Never:** notifications, vibration, sounds, or pop-ups that interrupt the user.
+
+## Tone of voice
+
+Short, plain and calm. Name the file or action ("Claude wants to edit header.css"). No exclamation marks, no apologies, no jokes in errors. Button labels are verbs: Allow, Deny, Accept, Reject, Undo, Start again.
+
+## Accessibility floor
+
+WCAG 2.2 AA, chosen by the user.
+
+- **Contrast:** text at least 4.5:1, frames and icons at least 3:1, enforced at runtime on the active theme ([DESIGN.md, Colors](DESIGN.md#colors)).
+- **ARIA:** every control has an accessible name; the menu, sheets, tabs and pop-over use their proper roles and `aria-expanded` / `aria-selected` states; focus moves into an opened sheet or menu and returns to its opener on close.
+- **Announcements:** a polite live region in the page reads out "waiting for you", new permission requests and "reconnecting"; this is for screen readers only, never a system notification.
+- **Reduced motion:** with the system's reduced-motion setting on, the agent icon stays still and shows `working` or `waiting` in words, and sheets appear without sliding.
+- **Not colour alone:** diffs carry `+`/`−`, states carry words.
+- **Text size:** layout survives Android's largest font setting without hiding important text.
+
+## Key flows
+
+### Flow 1 — Ask, watch, nod (UJ-1)
+
+1. The user opens Omnod; the first time, Chat shows the project picker and the user picks a project.
+2. The user types or dictates "make the header sticky" and sends it.
+3. The reply streams in and the agent icon bobs; a change card `header.css +4 −1 ●` appears and updates in place.
+4. A permission card arrives and the icon stops; the user taps **Allow** and the icon bobs again.
+5. **Climax:** the icon stops for good, the cue that editing is safe; the user taps the change card and lands on `header.css` in the Changes sheet.
+6. **Accept** keeps the change; **Reject** restores the file and offers **Undo** for a few seconds.
+
+Failure paths: **Deny** leaves the file untouched and the agent carries on or explains; an agent crash shows the error card with Start again; a lost server shows the connection bar and locks the prompt until it returns.
+
+### Flow 2 — Read and fix (UJ-2)
+
+1. The user swipes in the Files sheet (or ☰ → Files) and taps `app.vue`; it opens full width.
+2. With the agent icon still, the user fixes a line by hand.
+3. A change card for the hand edit appears in the chat stream, marked as the user's, and the edit appears in the Changes sheet like any other change (INV-7).
+
+Failure path: if the agent changes the same file, both edits are kept (INV-4).
+
+### Flow 3 — Pick up where you left off
+
+1. Omnod restarts; Chat lists the project's earlier sessions.
+2. The user taps one; the conversation returns and the user asks on.
+
+Failure path: if the agent no longer has that session, Chat says "This session can't be resumed".
+
+## Mockups
+
+[wireframes/panes.html](wireframes/panes.html), option **E · Mix**, is the layout this file describes; options A to D are the rejected alternatives, kept for the record. It reads the live Omarchy theme only when served by a small local server; opened as a plain file it uses the fallback colours. This file and [DESIGN.md](DESIGN.md) win over the mockup.
