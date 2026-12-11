@@ -44,8 +44,8 @@ Phone browser                      Linux (this phone, or a machine you reach)
 +--------------------------+       +------------------------------------+
 | Omnod UI                 |       | Omnod server                       |
 |  - CodeMirror 6 viewer   |  <--> |  - project files                   |
-|  - diff review           | HTTP, |  - runs your own coding agent in a |
-|  - prompt, voice, sheets |   WS  |    terminal it shows on the phone  |
+|  - diff review           | HTTP, |  - runs your own coding agent and  |
+|  - prompt, voice, sheets |   WS  |    talks to it in structured JSON  |
 +--------------------------+       |  - optional language servers (LSP) |
                                    +------------------------------------+
 ```
@@ -62,16 +62,24 @@ Phone browser                      Linux (this phone, or a machine you reach)
   merge view for reviewing diffs. It's light and built with mobile in mind.
 - **Any coding agent, made touch-friendly.** Omnod doesn't embed an agent or
   handle any login. It starts the agent you already use (Claude Code, Codex,
-  Gemini CLI, opencode, Copilot CLI...), signed in with your own account, in a
-  terminal it shows in the browser, and adds a touch layer on top: a prompt
-  box with voice, big buttons for the agent's questions and permission
-  prompts, and diff review from `git diff`.
-- **Small adapters per agent.** Recognizing an agent's questions and
-  permission prompts is the only agent-specific part. Claude Code comes
-  first; any agent without an adapter still works as a plain terminal with
-  the prompt box and diff review.
+  opencode, Copilot CLI...), signed in with your own account, and talks to it
+  through the machine-readable mode the agent itself provides. Nothing reads
+  the terminal screen: replies stream in as they're written, tool steps show
+  as they happen, and permission requests arrive as real requests that a tap
+  answers.
+- **Three small adapters cover most agents:**
+  - **Claude Code** through its stream-json mode (`claude -p --input-format
+    stream-json --output-format stream-json --permission-prompt-tool stdio`);
+  - **Codex** through its JSON-RPC protocol;
+  - **ACP**, the [Agent Client Protocol](https://agentclientprotocol.com),
+    for the many agents that speak it (Copilot CLI, opencode, Cursor, Qwen,
+    Kimi and others).
+- **Diff review from `git diff`**, so it works the same whichever agent made
+  the change.
 - **A small local server** (Node.js and TypeScript) that serves the UI and the
-  project files, and runs that terminal.
+  project files and runs the agents as plain child processes, with no native
+  modules. A raw-output view stays available for when you want to see
+  everything.
 - **Language servers are optional.** Errors and go-to-definition are nice to
   have, but the agent does the heavy lifting.
 
