@@ -3,7 +3,7 @@ title: 'Pick up where you left off'
 type: feature
 ticket: '3'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '0448030cd19aeff17430fbd11421e06d7b97bb54'
 route: full
 route_source: auto

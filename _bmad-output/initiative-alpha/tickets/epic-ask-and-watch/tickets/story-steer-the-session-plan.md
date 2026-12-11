@@ -3,7 +3,7 @@ title: 'Steer the session'
 type: feature
 ticket: '2'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: 'b725ba46a06713b6573ff9e739f2299d57f282f7'
 route: full
 route_source: auto

@@ -3,7 +3,7 @@ title: 'Ask Claude Code from the phone and tap to approve'
 type: feature
 ticket: '1'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '5f182fe62be6295832cd07cc858d55232e40827d'
 route: full
 route_source: auto

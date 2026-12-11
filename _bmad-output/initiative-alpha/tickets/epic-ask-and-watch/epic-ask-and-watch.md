@@ -13,6 +13,7 @@ companions:
   - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 after: []
 refined: false
+status: done
 risk: high
 ---
 

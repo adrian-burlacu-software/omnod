@@ -8,9 +8,11 @@ invariants: [INV-3, INV-4, INV-7]
 sources:
   - _bmad-output/initiative-alpha/initiative-alpha.md
   - _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md
-companions: []
+companions:
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md
+  - _bmad-output/initiative-alpha/ux-system-omnod-alpha/EXPERIENCE.md
 after: [epic-ask-and-watch]
-refined: false
+refined: true
 risk: medium
 ---
 
@@ -36,6 +38,29 @@ The user reviews every change from the phone, and a rejected change is gone from
 - **INV-4 — No overwrites:** IF the user and an agent change the same file, THEN Omnod shall keep both changes without silently discarding either.
 - **INV-7 — Nothing hidden:** Omnod shall show every file change in the project in review, whichever agent or tool made it.
 
+## Requirements
+
+- **E02-REQ-01 — Changed files:** WHILE a project is open, the phone shall list every file whose content differs from git's staged copy, new files included.
+- **E02-REQ-02 — Outside changes:** WHEN a file changes outside Omnod, the phone shall show the change without a reload.
+- **E02-REQ-03 — Live diff:** WHILE the user views a changed file, the phone shall show its diff and update it as the file changes.
+- **E02-REQ-04 — Readable code:** The file view shall show code with syntax colours at the phone's width.
+- **E02-REQ-05 — Accept a file:** WHEN the user accepts a file, Omnod shall stage the file's current content in git.
+- **E02-REQ-06 — Reject a file:** WHEN the user rejects a file, Omnod shall restore the file to its staged content.
+- **E02-REQ-07 — Next change:** WHEN the user taps next change, the phone shall move to the file's next unreviewed change.
+- **E02-REQ-08 — Accept a change:** WHEN the user accepts one change, Omnod shall stage that change only.
+- **E02-REQ-09 — Reject a change:** WHEN the user rejects one change, Omnod shall restore that change only and keep the file's other changes.
+- **E02-REQ-10 — Stale diff:** IF the file changed after the phone showed the diff, THEN Omnod shall refuse the accept or reject and refresh the diff.
+- **E02-REQ-11 — New project:** WHEN the user creates a project, Omnod shall create its folder, set up git without a remote, and open it.
+- **E02-REQ-12 — Set up git:** IF an opened project is not a git repository, THEN Omnod shall set up git and tell the user.
+
+## Story Coverage Matrix
+
+| Story | Chunky Vertical Slice | Requirements Covered | Binding Invariants | OKRs Moved |
+| --- | --- | --- | --- | --- |
+| **S1** | Watch the changes: changed files from git and a live diff in CodeMirror | E02-REQ-01..04 | INV-7 | OKR-1 |
+| **S2** | Nod: accept or reject a whole file or each change, with next change | E02-REQ-05..10 | INV-3, INV-4 | OKR-1 |
+| **S3** | Start a project: a new folder with git, and git set up by itself for a folder without it | E02-REQ-11, E02-REQ-12 | — | OKR-1 |
+
 ## Done when
 
 - A rejected change is gone from the files and an accepted one stays (INV-3).
@@ -57,6 +82,9 @@ The user reviews every change from the phone, and a rejected change is gone from
 ## Notes
 
 - Saved from the PRD: diffs from `git diff`; merge view from `@codemirror/merge`.
-- Open question: OQ-1 Reject without git, at the start of this epic.
-- Decision: 2026-12-11 — the user added starting a new project to this epic: a new project folder from the project picker. Whether Omnod also runs `git init` in it depends on OQ-1.
-- Open question: OQ-2 Review grain, per file or per change inside a file, at the start of this epic.
+- Decision: 2026-12-11 — the user added starting a new project to this epic: a new project folder from the project picker, which Omnod sets up as a git repository with no remote.
+- Decision: 2026-12-11 — OQ-1 Reject without git, by the user: review relies on git. A new project gets `git init`, with no remote. An existing folder that is not a git repository gets the same setup when opened, without asking; the phone tells the user (the user: review needs git, so no confirmation).
+- Decision: 2026-12-11 — accepting stages in git (the user): changes since the last review are the unstaged ones; rejecting restores from the staged copy; committing stays the user's call.
+- Decision: 2026-12-11 — OQ-2 Review grain, by the user: both. Accept or reject the whole file, or each change inside it.
+  - No list of changes. At the top of the file view: accept and reject for the whole file.
+  - Near them: a "next change" button that jumps to the following change in the file, with accept and reject for that change beside it.
