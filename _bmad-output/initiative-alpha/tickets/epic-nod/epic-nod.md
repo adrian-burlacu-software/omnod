@@ -18,7 +18,7 @@ risk: medium
 
 ## Description
 
-Every change since the last review shows as a live diff, whether the agent or the user made it, and the user accepts or rejects it. This epic owns the CodeMirror setup that E03 reuses.
+Every change since the last review shows as a live diff, whether the agent or the user made it, and the user accepts or rejects it. This epic owns the CodeMirror setup that E03 reuses. It also lets the user start a new project: Omnod creates the project folder and opens it, ready for review from the first change.
 
 ## Outcome
 
@@ -41,6 +41,7 @@ The user reviews every change from the phone, and a rejected change is gone from
 - A rejected change is gone from the files and an accepted one stays (INV-3).
 - A change made outside Omnod appears in review (INV-7).
 - The diff updates live while the agent works, and tapping a file shows it being modified.
+- The user creates a new project folder from the phone and opens it in Omnod.
 
 ## Boundaries
 
@@ -57,4 +58,5 @@ The user reviews every change from the phone, and a rejected change is gone from
 
 - Saved from the PRD: diffs from `git diff`; merge view from `@codemirror/merge`.
 - Open question: OQ-1 Reject without git, at the start of this epic.
+- Decision: 2026-12-11 — the user added starting a new project to this epic: a new project folder from the project picker. Whether Omnod also runs `git init` in it depends on OQ-1.
 - Open question: OQ-2 Review grain, per file or per change inside a file, at the start of this epic.
