@@ -2,17 +2,20 @@
 // One file's diff, full width over chat (Q1b): git's staged copy against the working file, in a
 // read-only CodeMirror unified merge view. One column with wrapped lines fits the phone's width;
 // updates are applied as edits, so the view keeps its scroll position while the file changes.
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChangeSet, Compartment, EditorState, type Extension } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+// The nod bar (story 2.2) sits on top: next change steps through the view's own chunks, the one in
+// view is outlined, and after a nod the view stays at the next remaining change.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ChangeSet, Compartment, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
+import { BlockType, EditorView, layer, RectangleMarker } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { diff as diffTexts, getOriginalDoc, originalDocChangeEffect, unifiedMergeView } from '@codemirror/merge'
+import { diff as diffTexts, getChunks, getOriginalDoc, originalDocChangeEffect, unifiedMergeView, type Chunk } from '@codemirror/merge'
 import { tags as t } from '@lezer/highlight'
 import type { ChangedFile, Diff } from '~/composables/useOmnod'
 import { baseName, changeWords, dirName } from '~/utils/changes'
 
 const props = defineProps<{ path: string, diff: Diff | null, file: ChangedFile | null }>()
 const emit = defineEmits<{ back: [] }>()
+const omnod = useOmnod()
 const host = ref<HTMLElement | null>(null)
 const backBtn = ref<HTMLButtonElement | null>(null)
 let view: EditorView | null = null
@@ -72,7 +75,49 @@ const theme = EditorView.theme({
   '.cm-gutters': { backgroundColor: 'var(--surface-sunken)', border: 'none' },
   '&.cm-merge-b .cm-changedLineGutter': { background: 'var(--status-add)' },
   '&.cm-merge-b .cm-deletedLineGutter': { background: 'var(--status-remove)' },
+  // E02-REQ-07: the change in view, framed in the accent colour.
+  '.cm-nod-layer': { pointerEvents: 'none', zIndex: '3' },
+  '.cm-nod-current': { boxSizing: 'border-box', border: '2px solid var(--accent)', borderRadius: 'var(--r-sm)' },
 }, { dark: true })
+
+/** The change in view, by its place among the view's chunks (-1: none). */
+const setCurrent = StateEffect.define<number>()
+const currentField = StateField.define<number>({
+  create: () => -1,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setCurrent)) v = e.value
+    return v
+  },
+})
+
+/** Top and bottom of a chunk in document coordinates: its new lines with the removed lines above. */
+function chunkBox(v: EditorView, ch: Chunk) {
+  const first = v.lineBlockAt(ch.fromB)
+  let top = first.top
+  let bottom = v.lineBlockAt(ch.endB).bottom
+  // Only lines removed: the frame holds the removed lines, not the line after them.
+  if (ch.fromB === ch.toB && Array.isArray(first.type)) {
+    const w = first.type.filter(b => b.type !== BlockType.Text)
+    if (w.length) { top = w[0]!.top; bottom = w[w.length - 1]!.bottom }
+  }
+  return { top, bottom }
+}
+
+const outline = layer({
+  above: true,
+  class: 'cm-nod-layer',
+  markers(v) {
+    const ch = getChunks(v.state)?.chunks[v.state.field(currentField)]
+    if (!ch) return []
+    const { top, bottom } = chunkBox(v, ch)
+    const sc = v.scrollDOM.getBoundingClientRect()
+    const ct = v.contentDOM.getBoundingClientRect()
+    const baseLeft = sc.left - v.scrollDOM.scrollLeft
+    const baseTop = sc.top - v.scrollDOM.scrollTop
+    return [new RectangleMarker('cm-nod-current', ct.left - baseLeft, v.documentTop + top - baseTop, ct.width, Math.max(4, bottom - top))]
+  },
+  update: u => u.docChanged || u.viewportChanged || u.transactions.some(tr => tr.effects.length > 0),
+})
 
 const norm = (s: string | null) => (s ?? '').replace(/\r\n?/g, '\n')
 
@@ -105,11 +150,14 @@ async function render() {
           lang.of([]),
           syntaxHighlighting(highlight),
           theme,
+          currentField,
+          outline,
         ],
       }),
     })
     const path = props.path
     langFor = path
+    syncChunks()
     const ext = await languageFor(path)
     if (view && langFor === path) view.dispatch({ effects: lang.reconfigure(ext) })
     return
@@ -124,16 +172,103 @@ async function render() {
     changes: docEdit ?? undefined,
     effects: origEdit ? originalDocChangeEffect(view.state, ChangeSet.of(origEdit, was.length)) : undefined,
   })
+  syncChunks()
 }
 
 function destroy() {
   view?.destroy()
   view = null
   langFor = ''
+  count.value = 0
 }
 
-watch(() => props.path, () => destroy())
+// --- The nod bar (story 2.2) ---
+const count = ref(0)
+const current = ref(-1)
+const busy = ref(false)
+const chunkList = (): readonly Chunk[] => (view ? getChunks(view.state)?.chunks ?? [] : [])
+const hashed = computed(() => !!props.diff?.stagedHash && !!props.diff.workingHash && props.diff.path === props.path)
+/** Something to nod: the file is listed, or its diff still shows a change. */
+const canFile = computed(() => hashed.value && !props.diff?.note && (!!props.file || count.value > 0))
+/** One change at a time: text files with both copies only; binary and too-large files get whole-file nods. */
+const canChange = computed(() => hashed.value && !props.diff?.binary && !props.diff?.note && props.diff?.working !== null)
+
+/** The chunk count after the view changed; the change in view stays in range. */
+function syncChunks() {
+  const n = chunkList().length
+  count.value = n
+  if (current.value >= n) goTo(n ? 0 : -1, false)
+}
+
+/** Shows change `i`: outlines it and, with `scroll`, brings it to the top of the view. */
+function goTo(i: number, scroll = true) {
+  current.value = i
+  const v = view
+  if (!v) return
+  const ch = chunkList()[i]
+  v.dispatch({ effects: ch && scroll ? [setCurrent.of(i), EditorView.scrollIntoView(ch.fromB, { y: 'start', yMargin: 8 })] : [setCurrent.of(i)] })
+  if (!ch || !scroll) return
+  // The removed lines sit above the chunk's first line, which scrollIntoView aligns to. Once that
+  // place is drawn (its heights measured, not estimated), line up the top of the whole change.
+  requestAnimationFrame(() => {
+    if (view !== v || v.state.field(currentField) !== i) return
+    v.requestMeasure({
+      read: vv => {
+        const c = chunkList()[i]
+        return c ? vv.documentTop + chunkBox(vv, c).top - vv.scrollDOM.getBoundingClientRect().top : null
+      },
+      write: (off, vv) => { if (off !== null && view === vv && Math.abs(off - 8) > 1) vv.scrollDOM.scrollTop += off - 8 },
+    })
+  })
+}
+
+/** E02-REQ-07: the next change, wrapping to the first. */
+function next() {
+  const n = chunkList().length
+  if (n) goTo((current.value + 1) % n)
+}
+
+async function nodFile(verdict: 'accept' | 'reject') {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const r = await omnod.nod({ scope: 'file', verdict })
+    // Nothing is left to nod here: back to the list for the next file.
+    if (r.ok) emit('back')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function nodChange(verdict: 'accept' | 'reject') {
+  const i = current.value
+  const ch = chunkList()[i]
+  if (busy.value || !ch) return
+  busy.value = true
+  try {
+    const r = await omnod.nod({ scope: 'change', verdict, index: i, chunk: { fromA: ch.fromA, toA: ch.toA, fromB: ch.fromB, toB: ch.toB } })
+    // The new diff came before the reply: stay at the next remaining change, the one now at `i`.
+    await nextTick()
+    await render()
+    const n = chunkList().length
+    if (r.ok) goTo(n ? i % n : -1)
+  } finally {
+    busy.value = false
+  }
+}
+
+watch(() => props.path, () => { destroy(); current.value = -1 })
 watch(() => props.diff, () => { void nextTick(render) })
+// A stale refusal: rebuild from the new copies, so the changes are counted as the server counts them.
+watch(() => omnod.state.diffRebuild, async () => {
+  const keep = current.value
+  destroy()
+  await nextTick()
+  await render()
+  const n = chunkList().length
+  if (keep >= 0 && n) goTo(Math.min(keep, n - 1))
+  else current.value = -1
+})
 onMounted(() => {
   backBtn.value?.focus({ preventScroll: true })
   void render()
@@ -153,6 +288,11 @@ onBeforeUnmount(destroy)
       <ChangeCounts v-if="file" :file="file" />
       <span v-else class="cword" aria-hidden="true">no changes</span>
     </div>
+    <NodBar
+      v-if="diff && !diff.note"
+      :file="canFile" :changes="canChange" :count="count" :current="current" :busy="busy"
+      @file="nodFile" @next="next" @change="nodChange"
+    />
     <p v-if="!diff" class="status-line wait diff-note">Loading…</p>
     <p v-else-if="diff.note" class="status-line wait diff-note">{{ diff.note }}</p>
     <p v-else-if="diff.binary" class="status-line wait diff-note">Binary or too large to show</p>

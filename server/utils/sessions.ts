@@ -5,7 +5,7 @@ import { basename, resolve } from 'node:path'
 import { findClaude, probeAgent, type AgentState } from './claude'
 import { ClaudeSession, isMode, newId, validModel, restoreItems, type Item, type Wire } from './session'
 import { hub } from './hub'
-import { changeWatcher } from './changes'
+import { changeWatcher, type ChangedFile } from './changes'
 import { loadAgentSettings, loadSessions, loadTranscript, markGone, recordSession, saveAgentSettings, saveTranscript, touch, type SessionEntry } from './store'
 
 /** The one agent of the alpha; settings are kept per agent. */
@@ -67,11 +67,20 @@ export function helloMessage() {
   }
 }
 
+// Live change cards keep the last counts the list showed, for a file that leaves the list before the freeze.
+changeWatcher.on('list', (files: ChangedFile[]) => {
+  currentSession()?.seeCounts(files.map(f => ({ ...f, added: f.status === 'added' })))
+})
+
 // Q2a: a file that changed during the session gets one change card in its stream.
 changeWatcher.on('fresh', (paths: string[]) => {
   const s = currentSession()
   if (!s || s.gone) return
-  for (const p of paths) s.noteChange(p)
+  const files = changeWatcher.snapshot()?.files ?? []
+  for (const p of paths) {
+    const f = files.find(x => x.path === p)
+    s.noteChange(p, f ? { add: f.add, del: f.del, binary: f.binary, added: f.status === 'added' } : undefined)
+  }
 })
 
 function broadcastSessions() {
@@ -109,13 +118,21 @@ const recorded = new Set<string>()
 
 function wire(s: ClaudeSession) {
   const save = saver(s)
+  // A turn's change cards freeze after one poll, from the Changes list's counts (the watcher's
+  // project is this session's only while it is the shown one).
+  const mine = () => current === s.cwd && sessions.get(s.cwd) === s
+  s.settle = () => (mine() ? changeWatcher.refresh([]) : Promise.resolve())
+  s.countsFor = (p) => {
+    const f = mine() ? changeWatcher.snapshot()?.files.find(x => x.path === p) : undefined
+    return f ? { add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}), ...(f.status === 'added' ? { added: true } : {}) } : null
+  }
   savers.set(s, save)
   if (s.resumeId) recorded.add(s.resumeId)
   s.on('wire', (w: Wire) => {
     if (w.t === 'signed_out') { setAgent('signed-out'); return }
     // A session the agent no longer has shows nothing of its own; a fresh one replaces it on exit.
     if (s.gone) return
-    if (w.t === 'item' || w.t === 'delta' || w.t === 'patch') save.later()
+    if (w.t === 'item' || w.t === 'delta' || w.t === 'patch' || w.t === 'freeze') save.later()
     if (sessions.get(s.cwd) === s && current === s.cwd) hub.broadcast(w)
   })
   // A turn ended (a result after a prompt): the chat is saved and the session counts as active now.

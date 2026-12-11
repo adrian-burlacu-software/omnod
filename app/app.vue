@@ -309,6 +309,14 @@ function onGo(v: Go) {
       @open="openDiff"
       @close="back"
     />
+    <!-- Q1a: after a reject, Undo for about 8 s; a refused nod or undo says why. Never a pop-up. -->
+    <div v-if="s.undo || s.nodNote" class="nod-toast">
+      <p v-if="s.nodNote" class="nod-note">{{ s.nodNote.text }}</p>
+      <div v-if="s.undo" class="nod-undo">
+        <span class="nod-what">Rejected {{ s.undo.what }}</span>
+        <button class="btn primary" :disabled="!s.connected" @click="omnod.undo()">Undo</button>
+      </div>
+    </div>
     <div class="sr-only" aria-live="polite" role="status">{{ s.announce }}</div>
   </div>
 </template>

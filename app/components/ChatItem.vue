@@ -2,14 +2,28 @@
 // One stream entry. Its own component, so a text delta re-renders only this message.
 import { computed } from 'vue'
 import type { Item } from '~/composables/useOmnod'
-import { baseName, changeWords } from '~/utils/changes'
+import { baseName } from '~/utils/changes'
 
 const props = defineProps<{ item: Item, canRestart: boolean }>()
 const emit = defineEmits<{ restart: [], diff: [path: string] }>()
 
-// A change card's counts come live from the Changes list; gone from it means "no changes".
+// A change card's counts: live from the Changes list while its turn runs, then frozen into the item
+// by the server at that turn's end, so the card never changes afterwards (the user, 2026-12-11).
 const { state } = useOmnod()
-const changed = computed(() => props.item.k === 'change' ? state.changes?.files.find(f => f.path === (props.item as { path: string }).path) ?? null : null)
+const counts = computed(() => {
+  const it = props.item
+  if (it.k !== 'change') return null
+  if (it.live) {
+    const f = state.changes?.files.find(x => x.path === it.path)
+    return f ? { add: f.add, del: f.del, binary: !!f.binary, added: f.status === 'added' } : null
+  }
+  return typeof it.add === 'number' && typeof it.del === 'number' ? { add: it.add, del: it.del, binary: !!it.binary, added: !!it.added } : null
+})
+const countWords = computed(() => {
+  const c = counts.value
+  return !c ? '' : (c.added ? ', new file' : '') + (c.binary ? ', binary' : `, ${c.add} added, ${c.del} removed`)
+})
+
 </script>
 
 <template>
@@ -27,14 +41,22 @@ const changed = computed(() => props.item.k === 'change' ? state.changes?.files.
     :title="item.title" :detail="item.detail" :can-restart="canRestart"
     @restart="emit('restart')"
   />
+  <!-- A change card records that the file changed here: `✎ name +n −n`. No "no changes" state;
+       tapping it opens the file's current diff. Live state lives in the Changes sheet. -->
   <button
     v-else-if="item.k === 'change'" class="change-card" :title="item.path"
-    :aria-label="`Changed ${item.path}: ${changeWords(changed)}. Open diff`"
+    :aria-label="`Changed ${item.path}${countWords}. Open diff`"
     @click="emit('diff', item.path)"
   >
-    <span class="cname">{{ baseName(item.path) }}</span>
-    <ChangeCounts v-if="changed" :file="changed" />
-    <span v-else-if="state.changes" class="cword" aria-hidden="true">no changes</span>
+    <span class="cfile-line"><span aria-hidden="true">✎</span> <span class="cname">{{ baseName(item.path) }}</span></span>
+    <span v-if="counts" class="counts" aria-hidden="true">
+      <span v-if="counts.added" class="cword">new</span>
+      <span v-if="counts.binary" class="cword">binary</span>
+      <template v-else>
+        <span class="cadd">+{{ counts.add }}</span>
+        <span class="cdel">−{{ counts.del }}</span>
+      </template>
+    </span>
   </button>
   <div v-else-if="item.k === 'ended'" class="step ended">
     session ended

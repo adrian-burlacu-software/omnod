@@ -13,7 +13,8 @@ export type Item =
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
-  | { k: 'change', id: number, path: string }
+  /** `live`: its turn runs, the counts come from the Changes list; then `add`/`del` are frozen in. */
+  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: boolean, added?: boolean, live?: boolean }
 export type Card =
   | { id: string, kind: 'permission', tool: string, summary: string, plan?: string }
   | { id: string, kind: 'question', questions: Question[] }
@@ -57,7 +58,15 @@ export interface Diff {
   binary?: boolean
   /** no diff to show, and why ("Not a git repository") */
   note?: string
+  /** INV-4: echoed with every nod, so the server can refuse when the file moved on */
+  stagedHash?: string
+  workingHash?: string
 }
+
+/** One change as the diff view has it (a `@codemirror/merge` chunk's ranges). */
+export interface ChunkRange { fromA: number, toA: number, fromB: number, toB: number }
+export interface Nod { scope: 'file' | 'change', verdict: 'accept' | 'reject', index?: number, chunk?: ChunkRange }
+export interface NodReply { ok: boolean, message?: string, stale?: boolean, undo?: { token: string, what: string } }
 
 interface State {
   connected: boolean
@@ -87,6 +96,12 @@ interface State {
   /** the open diff's file, and its copies once they arrive */
   diffPath: string | null
   diff: Diff | null
+  /** bumped when the server refused a nod as stale: the diff view rebuilds from the new copies */
+  diffRebuild: number
+  /** a reject's Undo, shown for about 8 s (Q1a) */
+  undo: { token: string, what: string, n: number } | null
+  /** a short line about the last nod or undo ("The file changed. Here is the new diff.") */
+  nodNote: { text: string, n: number } | null
 }
 
 const state = reactive<State>({
@@ -109,7 +124,50 @@ const state = reactive<State>({
   changes: null,
   diffPath: null,
   diff: null,
+  diffRebuild: 0,
+  undo: null,
+  nodNote: null,
 })
+
+/** How long the Undo notice stays (Q1a: about 8 s; the server keeps the copy a little longer). */
+export const UNDO_SHOW_MS = 8000
+let undoTimer: ReturnType<typeof setTimeout> | null = null
+let noteTimer: ReturnType<typeof setTimeout> | null = null
+let rid = 0
+const replies = new Map<number, (r: NodReply) => void>()
+
+function showUndo(u: { token: string, what: string } | null) {
+  if (undoTimer) { clearTimeout(undoTimer); undoTimer = null }
+  state.undo = u ? { ...u, n: (state.undo?.n ?? 0) + 1 } : null
+  if (u) {
+    say(`Rejected ${u.what}. Undo is offered for a few seconds.`)
+    undoTimer = setTimeout(() => { undoTimer = null; state.undo = null }, UNDO_SHOW_MS)
+  }
+}
+
+function showNodNote(text: string) {
+  if (noteTimer) clearTimeout(noteTimer)
+  state.nodNote = { text, n: (state.nodNote?.n ?? 0) + 1 }
+  say(text)
+  noteTimer = setTimeout(() => { noteTimer = null; state.nodNote = null }, 5000)
+}
+
+/** A nod or undo with no reply by then settles as failed, so the nod bar never stays busy. */
+const REPLY_MS = 20_000
+
+/** Sends a nod or an undo and resolves its reply; a lost connection or no reply resolves as refused. */
+function request(msg: Record<string, unknown>): Promise<NodReply> {
+  const id = ++rid
+  return new Promise((done) => {
+    if (!send({ ...msg, rid: id })) { done({ ok: false, message: 'Not connected.' }); return }
+    const timer = setTimeout(() => {
+      if (!replies.delete(id)) return
+      showNodNote('No answer from Omnod. Check the diff.')
+      done({ ok: false, message: 'No answer from Omnod.' })
+    }, REPLY_MS)
+    replies.set(id, (r) => { clearTimeout(timer); done(r) })
+  })
+}
 
 let ws: WebSocket | null = null
 let retry = 0
@@ -219,8 +277,38 @@ function onMessage(raw: string) {
       state.changes = { repo: !!m.repo, files: Array.isArray(m.files) ? m.files : [] }
       break
     case 'diff':
-      if (m.path === state.diffPath) state.diff = { path: m.path, status: m.status, staged: m.staged ?? null, working: m.working ?? null, binary: !!m.binary, ...(typeof m.note === 'string' ? { note: m.note } : {}) }
+      if (m.path === state.diffPath) {
+        state.diff = {
+          path: m.path, status: m.status, staged: m.staged ?? null, working: m.working ?? null, binary: !!m.binary,
+          ...(typeof m.note === 'string' ? { note: m.note } : {}),
+          ...(typeof m.stagedHash === 'string' && typeof m.workingHash === 'string' ? { stagedHash: m.stagedHash, workingHash: m.workingHash } : {}),
+        }
+      }
       break
+    case 'freeze': {
+      // The change card's turn ended: its counts are fixed from now on.
+      const it = byId.get(m.id)
+      if (it && it.k === 'change') {
+        it.add = m.add
+        it.del = m.del
+        if (m.binary) it.binary = true
+        if (m.added) it.added = true
+        delete it.live
+      }
+      break
+    }
+    case 'nod':
+    case 'undo': {
+      const done = replies.get(m.rid)
+      replies.delete(m.rid)
+      const r: NodReply = { ok: !!m.ok, ...(typeof m.message === 'string' ? { message: m.message } : {}), ...(m.stale ? { stale: true } : {}), ...(m.undo ? { undo: m.undo } : {}) }
+      if (m.t === 'nod' && r.stale) state.diffRebuild++
+      if (r.undo) showUndo(r.undo)
+      else if (m.t === 'undo') showUndo(null)
+      if (r.message) showNodNote(r.message)
+      done?.(r)
+      break
+    }
   }
 }
 
@@ -240,6 +328,9 @@ function connect() {
   sock.onclose = () => {
     if (ws !== sock) return
     ws = null
+    // Replies to a closed socket never come: the nods count as refused.
+    for (const done of replies.values()) done({ ok: false, message: 'Not connected.' })
+    replies.clear()
     if (state.connected) say('reconnecting')
     state.connected = false
     schedule()
@@ -304,5 +395,22 @@ export function useOmnod() {
       send({ t: 'diff_close' })
     },
     clearNotice: () => { state.notice = '' },
+    /**
+     * E02-REQ-05..09: accepts or rejects the open diff's file or one change in it, with the hashes
+     * of the copies on screen (INV-4). A stale refusal brings the new diff and a short notice.
+     */
+    nod: (n: Nod): Promise<NodReply> => {
+      const d = state.diff
+      if (!d || !state.diffPath || d.path !== state.diffPath || !d.stagedHash || !d.workingHash) return Promise.resolve({ ok: false })
+      return request({ t: 'nod', path: d.path, ...n, stagedHash: d.stagedHash, workingHash: d.workingHash })
+    },
+    /** Q1a: puts a rejected change back, while the server still has it and the file is unchanged. */
+    undo: (): Promise<NodReply> => {
+      const u = state.undo
+      if (!u) return Promise.resolve({ ok: false })
+      showUndo(null)
+      return request({ t: 'undo', token: u.token })
+    },
+    dismissUndo: () => showUndo(null),
   }
 }

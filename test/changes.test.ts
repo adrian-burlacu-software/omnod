@@ -62,7 +62,7 @@ describe.runIf(hasGit)('scanChanges', () => {
     const root = repo()
     rmSync(join(root, 'a.ts'))
     expect(byPath(await scanChanges(root, ''))['a.ts']).toMatchObject({ status: 'deleted', add: 0, del: 3 })
-    expect(await readDiff(root, '', 'a.ts', 'deleted')).toEqual({ t: 'diff', path: 'a.ts', status: 'deleted', staged: 'one\ntwo\nthree\n', working: null })
+    expect(await readDiff(root, '', 'a.ts', 'deleted')).toEqual({ t: 'diff', path: 'a.ts', status: 'deleted', staged: 'one\ntwo\nthree\n', working: null, stagedHash: expect.stringMatching(/^100644:[0-9a-f]{40}$/), workingHash: 'none' })
   })
 
   it('lists binary and big files without a diff (E02-REQ-04)', async () => {
@@ -169,6 +169,40 @@ describe.runIf(hasGit)('ChangeWatcher', () => {
     w.stop()
   })
 
+  it('after a nod: polls at once, resends the open diff, and makes no change card for Omnod\'s own write', async () => {
+    const root = repo()
+    const hub = fakeHub()
+    const w = new ChangeWatcher(hub, 60_000)
+    const fresh: string[][] = []
+    w.on('fresh', (p: string[]) => fresh.push(p))
+    w.setRoot(root)
+    await w.tick()
+    await w.subscribe(peer, 'a.ts')
+    expect(await w.project()).toEqual({ root, prefix: '' })
+    // A stale refusal: nothing changed, the diff is sent again all the same.
+    await w.refresh(['a.ts'])
+    expect(hub.peerMsgs).toHaveLength(2)
+    // A reject wrote the file: it is listed and its diff sent, but it is not "fresh".
+    appendFileSync(join(root, 'a.ts'), 'x\n')
+    await w.refresh(['a.ts'], { quiet: true })
+    expect(fresh).toEqual([])
+    expect(w.snapshot()!.files[0]).toMatchObject({ path: 'a.ts', add: 1 })
+    expect(w.snapshot()!.files[0]!.changing).toBeUndefined()
+    expect(hub.peerMsgs.at(-1)).toMatchObject({ working: 'one\ntwo\nthree\nx\n' })
+    // The next outside edit is fresh again.
+    appendFileSync(join(root, 'a.ts'), 'y\n')
+    await w.tick()
+    expect(fresh).toEqual([['a.ts']])
+    // Held from before Omnod's write: a poll that lands between the write and the refresh is quiet too.
+    w.hold(['a.ts'])
+    appendFileSync(join(root, 'a.ts'), 'z\n')
+    await w.tick()
+    await w.refresh(['a.ts'])
+    w.release(['a.ts'])
+    expect(fresh).toEqual([['a.ts']])
+    w.stop()
+  })
+
   it('sends a subscribed diff now and again when the file changes', async () => {
     const root = repo()
     const hub = fakeHub()
@@ -176,7 +210,7 @@ describe.runIf(hasGit)('ChangeWatcher', () => {
     w.setRoot(root)
     await w.tick()
     await w.subscribe(peer, 'a.ts')
-    expect(hub.peerMsgs).toEqual([{ t: 'diff', path: 'a.ts', status: 'clean', staged: 'one\ntwo\nthree\n', working: 'one\ntwo\nthree\n' }])
+    expect(hub.peerMsgs).toEqual([{ t: 'diff', path: 'a.ts', status: 'clean', staged: 'one\ntwo\nthree\n', working: 'one\ntwo\nthree\n', stagedHash: expect.any(String), workingHash: expect.any(String) }])
     await w.tick()
     expect(hub.peerMsgs).toHaveLength(1)
     appendFileSync(join(root, 'a.ts'), 'four\n')
@@ -250,6 +284,21 @@ describe('change cards in a saved transcript', () => {
     const items = restoreItems([{ k: 'change', path: 'src/a.ts' }, { k: 'change', path: '../x' }, { k: 'change' }])
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ k: 'change', path: 'src/a.ts' })
+  })
+
+  it('keeps frozen counts, never a live flag', () => {
+    const items = restoreItems([
+      { k: 'change', path: 'a.ts', add: 4, del: 1 },
+      { k: 'change', path: 'b.bin', add: 0, del: 0, binary: true },
+      { k: 'change', path: 'c.ts', live: true },
+      { k: 'change', path: 'd.ts', add: -1, del: 'x' },
+    ])
+    expect(items.map(({ id, ...i }) => i)).toEqual([
+      { k: 'change', path: 'a.ts', add: 4, del: 1 },
+      { k: 'change', path: 'b.bin', add: 0, del: 0, binary: true },
+      { k: 'change', path: 'c.ts' },
+      { k: 'change', path: 'd.ts' },
+    ])
   })
 })
 

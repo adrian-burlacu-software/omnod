@@ -37,6 +37,9 @@ export function claudeArgs(o: { mode?: string, model?: string | null, resumeId?:
 export interface Attachment { path: string, text: string }
 
 /** What the agent pop-over shows. */
+/** A changed file's counts, as the Changes list has them. */
+export interface ChangeCounts { add: number, del: number, binary?: boolean, added?: boolean }
+
 export interface SessionInfo {
   /** The mode the CLI reports (may be one Omnod does not offer). */
   mode: string
@@ -59,8 +62,12 @@ export type Item =
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
-  /** A change card: one per changed file per session; its counts come live from `changes`. */
-  | { k: 'change', id: number, path: string }
+  /**
+   * A change card: one per changed file per session. `live` while the turn that made it runs (the
+   * phone shows the Changes list's counts); at that turn's end `add`/`del` are frozen into it and it
+   * never changes again (the user, 2026-12-11).
+   */
+  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: true, added?: true, live?: true }
 
 export type Card =
   /** `plan` is set for ExitPlanMode: Claude has a plan and wants to start (always a card). */
@@ -79,6 +86,8 @@ export type Wire =
   | { t: 'ended', ended: boolean }
   | { t: 'info', info: SessionInfo }
   | { t: 'note', text: string }
+  /** A live change card's counts, frozen at its turn's end. */
+  | { t: 'freeze', id: number, add: number, del: number, binary?: true, added?: true }
 
 /**
  * How an AskUserQuestion answer goes back. 'allow' sends the answers in updatedInput (checked live
@@ -109,7 +118,17 @@ export function restoreItems(raw: readonly Record<string, unknown>[]): Item[] {
       case 'note': out.push(r.tone === 'error' ? { k: 'note', id, text: str(r.text), tone: 'error' } : { k: 'note', id, text: str(r.text) }); break
       case 'stopped': out.push({ k: 'stopped', id }); break
       case 'error': out.push({ k: 'error', id, title: str(r.title, 200), detail: str(r.detail, 2000) }); break
-      case 'change': if (typeof r.path === 'string' && r.path.length <= 4096 && pathInside(r.path)) out.push({ k: 'change', id, path: r.path }); break
+      case 'change': {
+        if (typeof r.path !== 'string' || r.path.length > 4096 || !pathInside(r.path)) break
+        const it: Item = { k: 'change', id, path: r.path }
+        // Frozen counts are kept; a card saved while live (a crash mid-turn) shows its name only.
+        const count = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e9
+        if (count(r.add) && count(r.del)) { it.add = r.add as number; it.del = r.del as number }
+        if (r.binary === true) it.binary = true
+        if (r.added === true) it.added = true
+        out.push(it)
+        break
+      }
     }
   }
   return out
@@ -152,6 +171,8 @@ export class ClaudeSession extends EventEmitter {
   private proc: ChildProcessWithoutNullStreams | null = null
   private pending = new Map<string, { card: Card, input: Record<string, unknown> }>()
   private turns = 0
+  /** The last counts seen for each live change card, by item id. */
+  private liveCounts = new Map<number, ChangeCounts>()
   private currentText: number | null = null
   private stopping = false
   private interrupting = false
@@ -300,10 +321,62 @@ export class ClaudeSession extends EventEmitter {
    * A change card for `path`, once per path in this session's own items (Q2a): placed where Omnod
    * first sees the file change. Returns false when the session already has one.
    */
-  noteChange(path: string): boolean {
-    if (this.items.some((i, n) => n >= this.ownFrom && i.k === 'change' && i.path === path)) return false
-    this.push({ k: 'change', id: newId(), path })
+  noteChange(path: string, counts?: ChangeCounts): boolean {
+    const had = this.items.find((i, n) => n >= this.ownFrom && i.k === 'change' && i.path === path)
+    if (had) {
+      if (had.k === 'change' && had.live && counts) this.liveCounts.set(had.id, counts)
+      return false
+    }
+    const c = counts ?? { add: 0, del: 0 }
+    if (this.busy) {
+      const id = newId()
+      if (counts) this.liveCounts.set(id, counts)
+      this.push({ k: 'change', id, path, live: true })
+    } else {
+      // Not during a turn (a hand edit between turns): frozen at once.
+      this.push({ k: 'change', id: newId(), path, add: c.add, del: c.del, ...(c.binary ? { binary: true as const } : {}), ...(c.added ? { added: true as const } : {}) })
+    }
     return true
+  }
+
+  /** The turn ended: its live change cards take their last counts and never change again. */
+  /** Updates the last known counts of live cards from the Changes list (every list the watcher sends). */
+  seeCounts(files: readonly ({ path: string } & ChangeCounts)[]) {
+    for (const it of this.items) {
+      if (it.k !== 'change' || !it.live) continue
+      const f = files.find(x => x.path === it.path)
+      if (f) this.liveCounts.set(it.id, { add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}), ...(f.added ? { added: true } : {}) })
+    }
+  }
+
+  /** Set by the owner: polls the changes now, so a freeze sees the file as it is at the turn's end. */
+  settle: (() => Promise<void>) | null = null
+  /** Set by the owner: the Changes list's counts for a path now, null when it is not listed. */
+  countsFor: ((path: string) => ChangeCounts | null) | null = null
+
+  /**
+   * The turn ended: its live change cards are frozen, after one poll, with the Changes list's counts
+   * then (the last known counts for a file no longer listed). Cards of a turn started meanwhile stay live.
+   */
+  private freezeSoon() {
+    const ids = new Set(this.items.filter(i => i.k === 'change' && i.live).map(i => i.id))
+    if (!ids.size) return
+    if (!this.settle) { this.freezeChanges(ids); return }
+    void this.settle().catch(() => {}).then(() => this.freezeChanges(ids))
+  }
+
+  private freezeChanges(ids: Set<number>) {
+    for (const it of this.items) {
+      if (it.k !== 'change' || !it.live || !ids.has(it.id)) continue
+      const c = this.countsFor?.(it.path) ?? this.liveCounts.get(it.id) ?? { add: 0, del: 0 }
+      this.liveCounts.delete(it.id)
+      delete it.live
+      it.add = c.add
+      it.del = c.del
+      if (c.binary) it.binary = true
+      if (c.added) it.added = true
+      this.emitWire({ t: 'freeze', id: it.id, add: c.add, del: c.del, ...(c.binary ? { binary: true as const } : {}), ...(c.added ? { added: true as const } : {}) })
+    }
   }
 
   /**
@@ -470,6 +543,7 @@ export class ClaudeSession extends EventEmitter {
           this.push({ k: 'note', id: newId(), text: this.lastError, tone: 'error' })
         }
         this.interrupting = false
+        if (!this.busy) this.freezeSoon()
         this.emitWire({ t: 'busy', busy: this.busy })
         if (turnEnded) this.emit('turn_end')
         break
@@ -551,6 +625,7 @@ export class ClaudeSession extends EventEmitter {
     }
     this.turns = 0
     this.inflight.clear()
+    this.freezeSoon()
     if (!this.stopping && !this.gone) {
       if (wasWorking) {
         const detail = this.lastStderr || this.lastError || (signal ? `Claude Code was stopped (${signal}).` : `Claude Code exited with code ${code}.`)

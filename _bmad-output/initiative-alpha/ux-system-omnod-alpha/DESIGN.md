@@ -153,7 +153,7 @@ Small corners: `{rounded.sm}` for buttons and chips, `{rounded.md}` for cards, s
 - **Permission or question card** — 2px `{colors.status-waiting}` frame, what the agent wants in plain words, then Allow and Deny side by side.
 - **Auto-allowed line** — with "allow all" on, a quiet tool-step line: `allowed: edit header.css`.
 - **Error card** — 2px `{colors.status-remove}` frame, "session ended", the agent's last error, and Start again.
-- **Change card** — file name, `+n` in `{colors.status-add}`, `−n` in `{colors.status-remove}`, a `{colors.status-waiting}` dot while changing; no diff lines. A hand edit's card carries a `you` label.
+- **Change card** — `✎`, file name, `+n` in `{colors.status-add}`, `−n` in `{colors.status-remove}`; no dot and no diff lines (the user, 2026-12-11: counts frozen at the turn's end). A hand edit's card carries a `you` label.
 - **Sheet** — `{colors.surface-raised}`, framed, slides from its edge over chat, about 85% of the width so chat peeks out.
 - **Menu** — framed `{colors.surface-raised}` list under ☰; rows `{spacing.touch}` tall.
 - **Diff** — `{typography.code}`, added lines tinted `{colors.status-add}`, removed lines tinted `{colors.status-remove}`, each also marked `+` or `−` so colour is never the only signal.

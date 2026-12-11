@@ -303,4 +303,51 @@ describe.runIf(BUILT)('built server', () => {
     expect(h.changes.files.map((f: any) => f.path)).toEqual(['a.ts'])
     c.ws.close()
   })
+
+  it('nods: rejects one change on disk, then refuses a nod on a file that moved on (E02-REQ-09, E02-REQ-10)', async () => {
+    const proj = join(projects, 'nodded')
+    mkdirSync(proj)
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: proj, encoding: 'utf8' })
+    const lines = (f: (i: number) => string) => Array.from({ length: 50 }, (_, i) => f(i + 1) + '\n').join('')
+    git('init', '-q')
+    writeFileSync(join(proj, 'a.ts'), lines(i => `line ${i}`))
+    git('add', '.')
+    git('commit', '-qm', 'init')
+    const c = client()
+    await c.opened
+    await c.waitFor(m => m.t === 'hello')
+    c.send({ t: 'open', path: proj })
+    await c.waitFor(m => m.t === 'hello' && m.project?.name === 'nodded')
+    await c.waitFor(m => m.t === 'changes' && m.repo === true && m.files.length === 0)
+    writeFileSync(join(proj, 'a.ts'), lines(i => (i === 3 ? 'THREE' : i === 40 ? 'FORTY' : `line ${i}`)))
+    await c.waitFor(m => m.t === 'changes' && m.files.length === 1, 6000)
+
+    c.send({ t: 'diff', path: 'a.ts' })
+    const d = await c.waitFor(m => m.t === 'diff' && m.working?.includes('FORTY'))
+    expect(d.stagedHash).toMatch(/^100644:/)
+    // Reject the second change (line 40): the new diff comes first, then the reply with Undo.
+    c.send({ t: 'nod', rid: 1, path: 'a.ts', scope: 'change', index: 1, verdict: 'reject', stagedHash: d.stagedHash, workingHash: d.workingHash })
+    const after = await c.waitFor(m => m.t === 'diff' || m.t === 'nod')
+    expect(after.t).toBe('diff')
+    expect(after.working).toBe(lines(i => (i === 3 ? 'THREE' : `line ${i}`)))
+    const r = await c.waitFor(m => m.t === 'nod')
+    expect(r).toMatchObject({ rid: 1, ok: true, undo: { what: 'change 2 in a.ts' } })
+    expect(readFileSync(join(proj, 'a.ts'), 'utf8')).toBe(lines(i => (i === 3 ? 'THREE' : `line ${i}`)))
+    // Omnod's own write makes no new change card.
+    expect(c.got.filter(m => m.t === 'item' && m.item.k === 'change')).toHaveLength(1)
+
+    // The agent writes after the phone's diff: the nod is refused, nothing is written, the diff refreshes.
+    writeFileSync(join(proj, 'a.ts'), 'agent wrote this\n')
+    c.send({ t: 'nod', rid: 2, path: 'a.ts', scope: 'file', verdict: 'reject', stagedHash: after.stagedHash, workingHash: after.workingHash })
+    const fresh = await c.waitFor(m => m.t === 'diff' || m.t === 'nod')
+    expect(fresh).toMatchObject({ t: 'diff', working: 'agent wrote this\n' })
+    expect(await c.waitFor(m => m.t === 'nod')).toMatchObject({ rid: 2, ok: false, stale: true, message: 'The file changed. Here is the new diff.' })
+    expect(readFileSync(join(proj, 'a.ts'), 'utf8')).toBe('agent wrote this\n')
+
+    // Undo is refused now: the file is no longer as the reject left it.
+    c.send({ t: 'undo', rid: 3, token: r.undo.token })
+    expect(await c.waitFor(m => m.t === 'undo')).toMatchObject({ rid: 3, ok: false, message: 'a.ts changed since. Nothing was undone.' })
+    expect(readFileSync(join(proj, 'a.ts'), 'utf8')).toBe('agent wrote this\n')
+    c.ws.close()
+  })
 })

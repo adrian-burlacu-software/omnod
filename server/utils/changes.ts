@@ -1,11 +1,13 @@
 // Watch the changes (E02-REQ-01..04, INV-7): the open project's files whose working copy differs
 // from git's staged copy, whoever changed them. Polled, not watched: a recursive fs.watch blocks
 // for about 2 s over node_modules on the phone, and polling catches every writer.
-// Read-only: `git status`, `git diff --numstat` and `git show :0:<path>`, never a command that writes.
+// Read-only: `git status`, `git diff --numstat`, `git ls-files` and `git cat-file`, never a command
+// that writes (the nods' writes live in nod.ts).
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { promises as fsp } from 'node:fs'
+import { createReadStream, promises as fsp } from 'node:fs'
 import { join, sep } from 'node:path'
-import { gitBuffer, gitPrefix, pathInside, splitNul } from './git'
+import { gitBuffer, gitPrefix, indexEntry, pathInside, splitNul, type IndexEntry } from './git'
 import { hub, type HubPeer } from './hub'
 
 export const POLL_MS = 1500
@@ -40,13 +42,19 @@ export interface DiffMessage {
   binary?: true
   /** no diff to show, and why ("Not a git repository") */
   note?: string
+  /**
+   * INV-4: what the phone was shown, echoed back with every nod: the index entry (`mode:oid`, or
+   * `none`) and the working file (see hashWorking). Absent with `note`.
+   */
+  stagedHash?: string
+  workingHash?: string
 }
 
 /** One scanned file with its signature: status, counts, size and mtime. */
 export interface ScannedFile extends ChangedFile { sig: string }
 
 /** `error`: it exists (or may) but could not be read now, for example EMFILE. */
-type Read = { kind: 'text', text: string, size: number } | { kind: 'binary' } | { kind: 'missing' } | { kind: 'error' }
+type Read = { kind: 'text', text: string, size: number, buf: Buffer, mode: number } | { kind: 'binary' } | { kind: 'missing' } | { kind: 'error' }
 
 const gone = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException)?.code ?? '')
 /** Reads that run at once in one scan: many new files must not exhaust file handles. */
@@ -103,7 +111,35 @@ export async function readWorking(root: string, rel: string): Promise<Read> {
       await fh.close()
     }
   } catch (e) { return gone(e) ? { kind: 'missing' } : { kind: 'error' } }
-  return isText(buf) ? { kind: 'text', text: decode(buf), size: buf.length } : { kind: 'binary' }
+  return isText(buf) ? { kind: 'text', text: decode(buf), size: buf.length, buf, mode: st.mode } : { kind: 'binary' }
+}
+
+export const sha1 = (b: Buffer | string) => createHash('sha1').update(b).digest('hex')
+
+/** The hash of a regular working file's bytes and its executable bit. */
+export const hashFileBytes = (buf: Buffer, mode: number) => `${mode & 0o111 ? 'x' : 'f'}:${sha1(buf)}`
+
+/** The hash of an index entry: its mode and blob id, `none` without one, `conflict` while unmerged. */
+export const hashEntry = (e: IndexEntry | null) => (!e ? 'none' : e.conflict ? 'conflict' : `${e.mode}:${e.oid}`)
+
+/**
+ * The hash of the working file as it is now (INV-4): `none` when it is gone, a link's target, a
+ * regular file's bytes (streamed, any size) and executable bit. Null when it cannot be read now.
+ */
+export async function hashWorking(root: string, rel: string): Promise<string | null> {
+  if (!pathInside(rel)) return null
+  const full = join(root, rel)
+  let st
+  try { st = await fsp.lstat(full) } catch (e) { return gone(e) ? 'none' : null }
+  try {
+    if (st.isSymbolicLink()) return `l:${sha1(await fsp.readlink(full))}`
+    if (!st.isFile()) return `o:${st.mode}`
+    const h = createHash('sha1')
+    await new Promise<void>((res, rej) => {
+      createReadStream(full).on('data', d => h.update(d)).on('end', () => res()).on('error', rej)
+    })
+    return `${st.mode & 0o111 ? 'x' : 'f'}:${h.digest('hex')}`
+  } catch (e) { return gone(e) ? 'none' : null }
 }
 
 async function statSig(root: string, rel: string): Promise<string> {
@@ -172,22 +208,35 @@ export async function scanChanges(root: string, prefix: string): Promise<Scanned
   return files.filter((f): f is ScannedFile => f !== null)
 }
 
-/** The staged and working copies of one project file, for the phone to diff (E02-REQ-03/04). */
-export async function readDiff(root: string, prefix: string, rel: string, status: ChangeStatus | 'clean'): Promise<DiffMessage> {
+/**
+ * The staged blob's text of an index entry: '' without one, 'binary' when it is not text or too
+ * big, null when git failed. Read by blob id, so it is exactly the entry that was hashed.
+ */
+export async function readStaged(root: string, entry: IndexEntry | null): Promise<{ text: string, buf: Buffer } | 'binary' | null> {
+  if (!entry) return { text: '', buf: Buffer.alloc(0) }
+  if (entry.conflict || entry.mode === '160000' || entry.mode === '120000') return 'binary'
+  const out = await gitBuffer(root, ['cat-file', 'blob', entry.oid], { maxBytes: MAX_DIFF_BYTES })
+  if (out === 'too-big') return 'binary'
+  if (out === null) return null
+  return isText(out) ? { text: decode(out), buf: out } : 'binary'
+}
+
+/**
+ * The staged and working copies of one project file, for the phone to diff (E02-REQ-03/04), with
+ * the hashes of both (INV-4). `prefix` is kept for callers; paths are relative to the project.
+ */
+export async function readDiff(root: string, _prefix: string, rel: string, status: ChangeStatus | 'clean'): Promise<DiffMessage> {
   const msg = (o: Partial<DiffMessage>): DiffMessage => ({ t: 'diff', path: rel, status, staged: null, working: null, ...o })
+  const entry = await indexEntry(root, rel)
   const working = await readWorking(root, rel)
-  if (working.kind === 'binary' || working.kind === 'error') return msg({ binary: true })
-  let staged = ''
-  if (status !== 'added') {
-    // `:0:` names the index entry; the path after it is always a path, never a revision.
-    const out = await gitBuffer(root, ['show', '--no-textconv', `:0:${prefix}${rel}`], { maxBytes: MAX_DIFF_BYTES })
-    if (out === 'too-big') return msg({ binary: true })
-    if (out) {
-      if (!isText(out)) return msg({ binary: true })
-      staged = decode(out)
-    }
-  }
-  return msg({ staged, working: working.kind === 'text' ? working.text : null })
+  if (working.kind === 'error' || entry === undefined) return msg({ binary: true })
+  const stagedHash = hashEntry(entry)
+  const workingHash = working.kind === 'text' ? hashFileBytes(working.buf, working.mode) : working.kind === 'missing' ? 'none' : await hashWorking(root, rel)
+  const hashes = workingHash === null ? {} : { stagedHash, workingHash }
+  if (working.kind === 'binary') return msg({ binary: true, ...hashes })
+  const staged = await readStaged(root, entry)
+  if (staged === 'binary') return msg({ binary: true, ...hashes })
+  return msg({ staged: staged?.text ?? '', working: working.kind === 'text' ? working.text : null, ...hashes })
 }
 
 interface Sink {
@@ -213,8 +262,45 @@ export class ChangeWatcher extends EventEmitter {
   private baseline = true
   /** `pending`: the first read is still on its way; polls leave it alone so nothing is sent twice. */
   private subs = new Map<string, { peer: HubPeer, path: string, sig: string | null, pending: boolean }>()
+  /** Paths Omnod itself is writing (a nod, an undo), with a count: polls do not report them as fresh. */
+  private held = new Map<string, number>()
 
   constructor(private sink: Sink, private interval = POLL_MS) { super() }
+
+  /** The open project and its path in the repo; null without a project or outside git. */
+  async project(): Promise<{ root: string, prefix: string } | null> {
+    const root = this.root
+    if (!root) return null
+    const prefix = await this.ensurePrefix(root)
+    return prefix === null || this.root !== root ? null : { root, prefix }
+  }
+
+  /**
+   * After a nod or an undo: polls now rather than in up to POLL_MS, and sends every phone showing
+   * one of `paths` its diff again even when nothing seems to have changed (a stale refusal).
+   * `quiet`: Omnod wrote these files itself, so they get no change card and no live dot.
+   */
+  async refresh(paths: string[], o: { quiet?: boolean } = {}) {
+    if (o.quiet) this.hold(paths)
+    try {
+      if (this.running) await this.running.catch(() => {})
+      for (const sub of this.subs.values()) if (paths.includes(sub.path) && !sub.pending) sub.sig = null
+      await this.tick()
+    } finally {
+      if (o.quiet) this.release(paths)
+    }
+  }
+
+  /** Omnod is about to write these files: until release, polls list them but never as fresh. */
+  hold(paths: string[]) { for (const p of paths) this.held.set(p, (this.held.get(p) ?? 0) + 1) }
+
+  release(paths: string[]) {
+    for (const p of paths) {
+      const n = (this.held.get(p) ?? 0) - 1
+      if (n > 0) this.held.set(p, n)
+      else this.held.delete(p)
+    }
+  }
 
   /** The last list sent, for the hello; null until the first poll of this project. */
   snapshot(): ChangesState | null { return this.state }
@@ -321,7 +407,7 @@ export class ChangeWatcher extends EventEmitter {
     const next = new Map<string, string>()
     const files: ChangedFile[] = scanned.map(({ sig, ...f }) => {
       next.set(f.path, sig)
-      if (!this.baseline && this.sigs.get(f.path) !== sig) {
+      if (!this.baseline && this.sigs.get(f.path) !== sig && !this.held.has(f.path)) {
         fresh.push(f.path)
         f.changing = true
       }
@@ -339,6 +425,7 @@ export class ChangeWatcher extends EventEmitter {
     if (this.state && JSON.stringify(this.state) === JSON.stringify(s)) return
     this.state = s
     this.sink.broadcast({ t: 'changes', ...s })
+    this.emit('list', s.files)
   }
 
   private async refreshDiffs(root: string, prefix: string) {

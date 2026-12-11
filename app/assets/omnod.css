@@ -380,3 +380,35 @@ button:disabled { cursor: default; opacity: 0.55; }
 .diff-title { flex: 1; min-width: 0; margin: 0; font-size: 0.875rem; font-weight: normal; display: flex; flex-direction: column; }
 .diff-note { padding: var(--s3); margin: 0; }
 .diff-body { flex: 1; min-height: 0; overflow: hidden; }
+
+/* The nod bar (story 2.2): whole file, then next change and the change in view */
+.nod-bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--border-frame);
+  background: var(--surface-raised);
+}
+.nod-group { display: flex; gap: var(--s1); }
+.nod-btn {
+  min-width: var(--touch); min-height: var(--touch);
+  padding: 0 var(--s2);
+  border: 1px solid var(--border-frame); border-radius: var(--r-sm);
+  background: var(--surface-base); color: var(--ink-strong);
+  font: 0.875rem/1.3 var(--font-mono);
+}
+.nod-btn.allow { border-color: var(--status-add); color: var(--status-add); }
+.nod-btn.deny { border-color: var(--status-remove); color: var(--status-remove); }
+.nod-btn.next { color: var(--accent); }
+.nod-btn:disabled { opacity: 0.45; }
+.nod-pos { font-variant-numeric: tabular-nums; }
+.nod-toast {
+  position: absolute; left: var(--s3); right: var(--s3); bottom: calc(var(--s3) + var(--safe-bottom)); z-index: 12;
+  display: flex; flex-direction: column; gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--surface-raised); color: var(--ink-primary);
+  border: 1px solid var(--border-frame); border-radius: var(--r-md);
+}
+.nod-note { margin: 0; color: var(--ink-strong); }
+.nod-undo { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.nod-what { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 0.875rem; }
+.nod-undo .btn { flex: none; }

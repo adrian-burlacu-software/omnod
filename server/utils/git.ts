@@ -1,6 +1,7 @@
-// Read-only git for the open project: no shell, a timeout, a size cap, and the paths git prints
-// kept only while they stay inside the project. Never a command that writes (GIT_OPTIONAL_LOCKS=0
-// also stops `git status` from refreshing the index on its own).
+// Git for the open project: no shell, a timeout, a size cap, and the paths git prints kept only
+// while they stay inside the project. The readers never write (GIT_OPTIONAL_LOCKS=0 also stops
+// `git status` from refreshing the index on its own); `gitWrite` is the one way to write, and the
+// nods (nod.ts) use it for the index only: never a commit, `HEAD`, a branch or a remote.
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 
@@ -42,11 +43,66 @@ export async function git(cwd: string, args: string[], timeoutMs = 10000): Promi
   return out === null || out === 'too-big' ? null : out.toString('utf8')
 }
 
+/**
+ * Runs git with arguments (no shell), writing `input` to its stdin: for the nods' index writes
+ * (`hash-object -w --stdin`, `update-index`, `add`, `restore`). Resolves the exit code, stdout and
+ * the start of stderr; code -1 when git could not run or timed out.
+ */
+export function gitWrite(cwd: string, args: string[], o: { input?: Buffer | string, timeoutMs?: number } = {}): Promise<{ code: number, stdout: string, stderr: string }> {
+  const timeoutMs = o.timeoutMs ?? 15000
+  return new Promise((done) => {
+    const out: Buffer[] = []
+    let err = ''
+    let finished = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = (code: number) => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      done({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: err })
+    }
+    let child
+    try {
+      child = spawn('git', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    } catch {
+      return finish(-1)
+    }
+    timer = setTimeout(() => { child.kill('SIGTERM'); finish(-1) }, timeoutMs)
+    child.stdout.on('data', (d: Buffer) => { out.push(d) })
+    child.stderr.on('data', (d: Buffer) => { if (err.length < 4000) err += d.toString('utf8') })
+    child.stdin.on('error', () => { /* git closed stdin early; its exit code tells */ })
+    child.on('error', () => finish(-1))
+    child.on('close', code => finish(code ?? -1))
+    child.stdin.end(o.input ?? '')
+  })
+}
+
 /** Splits git's `-z` output into its NUL-separated fields. */
 export const splitNul = (s: string) => s.split('\0').filter(Boolean)
 
 /** A relative path (as git prints it, or as the phone sends it) that stays inside the project: no `..`, not absolute. */
 export const pathInside = (p: string) => !!p && !isAbsolute(p) && !p.includes('\0') && !p.split(/[\\/]/).includes('..')
+
+/** One file's entry in git's index. `conflict`: it has unmerged stages. */
+export interface IndexEntry { mode: string, oid: string, conflict?: true }
+
+/**
+ * The index entry of a project-relative path (literal, never a pattern): null when the file is not
+ * in the index, undefined when git failed.
+ */
+export async function indexEntry(root: string, rel: string): Promise<IndexEntry | null | undefined> {
+  if (!pathInside(rel)) return undefined
+  const out = await git(root, ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', rel])
+  if (out === null) return undefined
+  let found: IndexEntry | null = null
+  for (const rec of splitNul(out)) {
+    const m = /^(\d+) ([0-9a-f]+) (\d)\t(.*)$/s.exec(rec)
+    if (!m || m[4] !== rel) continue
+    if (m[3] !== '0') return { mode: m[1]!, oid: m[2]!, conflict: true }
+    found = { mode: m[1]!, oid: m[2]! }
+  }
+  return found
+}
 
 /** The project's path inside its repository (`src/` or ''), or null when it is not in a git repo. */
 export async function gitPrefix(root: string): Promise<string | null> {

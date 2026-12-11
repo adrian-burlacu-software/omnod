@@ -3,7 +3,7 @@ title: 'Watch the changes'
 type: feature
 ticket: '1'
 created: '2026-12-11'
-status: built
+status: done
 baseline_revision: '596bb1f2912821e5278e11caf4ad579c40b513c0'
 route: full
 route_source: auto

@@ -55,6 +55,47 @@ describe('ClaudeSession against the fake CLI', () => {
     expect(wire.some(w => w.t === 'delta')).toBe(true)
   })
 
+  it('change cards: live while their turn runs, frozen at its end; frozen at once between turns', async () => {
+    const { s, wire } = make()
+    s.prompt('waitstop')
+    await until(() => s.cards.length === 1)
+    expect(s.noteChange('a.ts', { add: 1, del: 0 })).toBe(true)
+    expect(s.items.at(-1)).toMatchObject({ k: 'change', path: 'a.ts', live: true })
+    expect(s.noteChange('a.ts', { add: 3, del: 1 })).toBe(false)
+    s.answerPermission(s.cards[0]!.id, true)
+    await until(() => !s.busy)
+    const card = s.items.find(i => i.k === 'change')!
+    expect(card).toEqual({ k: 'change', id: card.id, path: 'a.ts', add: 3, del: 1 })
+    expect(wire.find(w => w.t === 'freeze')).toEqual({ t: 'freeze', id: card.id, add: 3, del: 1 })
+    // The freeze comes before busy:false, so a saved transcript has the counts.
+    expect(wire.findIndex(w => w.t === 'freeze')).toBeLessThan(wire.findLastIndex(w => w.t === 'busy'))
+    // Later changes never move a frozen card.
+    expect(s.noteChange('a.ts', { add: 9, del: 9 })).toBe(false)
+    expect(card).toMatchObject({ add: 3, del: 1 })
+    // A hand edit between turns: frozen at once.
+    s.noteChange('b.bin', { add: 0, del: 0, binary: true })
+    expect(s.items.at(-1)).toMatchObject({ k: 'change', path: 'b.bin', add: 0, del: 0, binary: true })
+    expect((s.items.at(-1) as any).live).toBeUndefined()
+  })
+
+  it('freezes after one poll, from the Changes list, keeping the last known counts for a file no longer listed', async () => {
+    const { s, wire } = make()
+    let polled = false
+    s.settle = async () => { await new Promise(r => setTimeout(r, 30)); polled = true }
+    s.countsFor = p => (polled && p === 'a.ts' ? { add: 7, del: 2 } : null)
+    s.prompt('waitstop')
+    await until(() => s.cards.length === 1)
+    s.noteChange('a.ts', { add: 1, del: 0 })
+    s.noteChange('gone.ts', { add: 1, del: 0 })
+    s.seeCounts([{ path: 'gone.ts', add: 5, del: 4 }])
+    s.answerPermission(s.cards[0]!.id, true)
+    await until(() => wire.filter(w => w.t === 'freeze').length === 2)
+    expect(s.items.filter(i => i.k === 'change').map(({ id, ...i }) => i)).toEqual([
+      { k: 'change', path: 'a.ts', add: 7, del: 2 },
+      { k: 'change', path: 'gone.ts', add: 5, del: 4 },
+    ])
+  })
+
   it('allow: waits for the tap, then the file is written', async () => {
     const { s, cwd } = make()
     s.prompt('write hello.txt')

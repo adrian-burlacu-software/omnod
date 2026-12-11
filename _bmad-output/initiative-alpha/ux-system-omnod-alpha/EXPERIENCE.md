@@ -15,7 +15,8 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | Surface | Pane (PRD) | How you get there | What it holds |
 |---|---|---|---|
 | **Chat** (home) | Chat | Start; ‹ back; ☰ Chat; swipe a sheet closed | The conversation, tool steps, permission and question cards, and one **change card** per changed file |
-| **Changes sheet** (right) | Git changes | Tap a change card; swipe in from the right edge; ☰ Changes | Every change since the last review as a live diff, with Accept and Reject; the only place to accept or reject |
+| **Changes sheet** (right) | Git changes | Swipe in from the right edge; ☰ Changes | The live list of changed files (working copy against git's staged copy, whoever changed them), each with its counts, in project-tree order. Tapping a file opens its diff |
+| **Diff** (full width, over chat) | Git changes | Tap a file in the Changes sheet or a change card; ‹ back returns to the list | One file's live diff, staged copy against working file, with the **nod bar** on top: ✓ file and ✗ file, then ↓ next change `n/m` with ✓ and ✗ for the change in view, which is outlined. Accept stages in git; Reject puts the staged copy back in the working file. The only place to accept or reject (story 2.2) |
 | **Files sheet** (left) | Project structure | Swipe in from the left edge; ☰ Files | The project tree; changed files carry a live dot |
 | **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet; ☰ an open file | One file at full width, with tabs for every open file and a ‹ back button |
 | **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state in words, mode, model, "allow all" switch and Stop. Four modes are offered: auto, ask, accept edits, plan; never bypass or don't-ask (the user, 2026-12-11). The model list is the agent's own. The last mode and model the agent confirmed are remembered per agent and every new or resumed session starts with them (auto and the agent's default until the user picks others); plan and allow all are never remembered (the user, 2026-12-11) |
@@ -31,8 +32,8 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
   - **`/` suggests commands:** text starting with `/` lists the agent's own commands above the bar; the command goes to the agent unchanged.
 
 **Change cards in the stream:**
-- A change card shows only the file name, the lines added and removed (`+4 −1`), and a live dot while the file is changing. It never shows the diff itself.
-- Tapping a change card opens the Changes sheet scrolled to that file's diff and briefly outlines it.
+- A change card records that the file changed at that point: `✎ name +n −n`. The counts are live while that turn runs and frozen at its end, so history never shifts (the user, 2026-12-11). Live counts live in the Changes sheet and the header.
+- Tapping a change card opens that file's current diff full width, with the Changes list under it for ‹ back. There is no "no changes" state on the card.
 
 **Stacking:** at most one sheet, pop-over or menu is open at a time; opening one closes the others. The file view sits above Chat; sheets and the menu open above both.
 
@@ -40,8 +41,9 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 
 - **Permission and question cards** always appear at the end of the stream and stay until answered; the agent waits (INV-1).
 - **Allow all** is off when a session starts; while on, each auto-allowed request leaves an `allowed: …` line in the stream (INV-2).
-- **Change cards** appear once per changed file and update in place as the file changes; tapping one opens the Changes sheet at that file.
-- **Accept and Reject** exist only in the Changes sheet.
+- **Change cards** appear once per changed file per session; their counts are live during that turn and frozen at its end; tapping one opens that file's current diff.
+- **Accept and Reject** exist only in the diff's nod bar: for the whole file, or for the change in view. **Next change** steps through the file's changes one by one and wraps to the first; there is no list of changes (the user, 2026-12-11). Binary and too-large files get whole-file nods only.
+- **After a nod** the view stays at the next remaining change; a whole-file nod returns to the Changes list.
 - **The agent icon** is the only activity indicator: no spinners, no progress bars.
 - **Open files** stay in the file view's tabs until closed.
 
@@ -66,7 +68,8 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 - **Android back** closes the topmost layer first (menu or pop-over, then sheet, then file view) and leaves Omnod only from Chat.
 - **Chat zoom:** pinching the chat scales only its text (80% to 200%, kept on the device); the header, prompt bar and pop-over never zoom and the page itself does not zoom. Settings has a "Chat text size" row with A−, A+ and Reset for one-finger use (the user, 2026-12-11).
 - **Dictation:** left to the phone's keyboard; Omnod has no mic button and no speech recognition of its own (the user's call, 2026-12-11).
-- **Reject:** acts at once and shows **Undo** for a few seconds; Undo puts the change back exactly. Accept acts at once without Undo.
+- **Reject:** acts at once, no confirmation, and shows "Rejected <what> · Undo" for about 8 s; Undo puts the working file back exactly, unless it changed since (then Undo is refused with the reason). A rejected new file is deleted. Accept acts at once without Undo.
+- **Stale nods:** every nod carries what the phone was shown; if the file moved on since (the agent wrote it), nothing is written, a short notice says "The file changed. Here is the new diff." and the diff refreshes. Nodding stays allowed while the agent works (the user, 2026-12-11).
 - **Never:** notifications, vibration, sounds, or pop-ups that interrupt the user.
 
 ## Tone of voice
@@ -90,10 +93,10 @@ WCAG 2.2 AA, chosen by the user.
 
 1. The user opens Omnod; the first time, Chat shows the project picker and the user picks a project.
 2. The user types or dictates "make the header sticky" and sends it.
-3. The reply streams in and the agent icon bobs; a change card `header.css +4 −1 ●` appears and updates in place.
+3. The reply streams in and the agent icon bobs; a change card `✎ header.css +4 −1` appears; its counts follow the file while the turn runs and freeze at the turn's end.
 4. A permission card arrives and the icon stops; the user taps **Allow** and the icon bobs again.
-5. **Climax:** the icon stops for good, the cue that editing is safe; the user taps the change card and lands on `header.css` in the Changes sheet.
-6. **Accept** keeps the change; **Reject** restores the file and offers **Undo** for a few seconds.
+5. **Climax:** the icon stops for good, the cue that editing is safe; the user taps the change card and lands on the diff of `header.css`.
+6. **✓ file** stages the whole file; or **↓ next change** steps through the changes and **✓** / **✗** nod the one in view. **Reject** puts the staged copy back and offers **Undo** for about 8 s.
 
 Failure paths: **Deny** leaves the file untouched and the agent carries on or explains; an agent crash shows the error card with Start again; a lost server shows the connection bar and locks the prompt until it returns.
 

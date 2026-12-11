@@ -128,6 +128,19 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
     case 'diff_close':
       changeWatcher.unsubscribe(peer.id)
       break
+    case 'nod':
+    case 'undo': {
+      // E02-REQ-05..10: the reply comes after the new list and diff, so the phone keeps its place.
+      // Always a reply, even when the nod fails: the phone's nod bar waits for it.
+      let r: Awaited<ReturnType<typeof nodMessage>>
+      try {
+        r = await (m.t === 'nod' ? nodMessage(m) : undoMessage(m))
+      } catch {
+        r = { ok: false, message: m.t === 'nod' ? 'The nod failed. Nothing may have changed; check the diff.' : 'Undo failed.' }
+      }
+      hub.send(peer, { t: m.t, rid: typeof m.rid === 'number' ? m.rid : undefined, ...r })
+      break
+    }
     case 'recheck':
       refreshAgent(true).then(() => hub.send(peer, helloMessage()))
       break
