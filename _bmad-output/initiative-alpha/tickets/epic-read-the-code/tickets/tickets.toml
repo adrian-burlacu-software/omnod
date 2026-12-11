@@ -1,0 +1,43 @@
+# Read the code: stories in build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Browse and read"
+description = "On Nod's base, the user opens the Files sheet (from the left edge or ☰ Files), sees the project tree with changed files marked, and taps a file to read it full width in the CodeMirror viewer, with a tab per open file and ‹ back. The story also adds a Vue component test setup, covering the nod bar's next change, and shows a plain message when the Changes list is too big to read."
+verify = "Open the Files sheet, tap two files, switch between their tabs, close one."
+covers = ["E03-REQ-01", "E03-REQ-02", "E03-REQ-03"]
+okrs = ["OKR-1"]
+invariants = ["INV-7"]
+after = []
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Find"
+description = "On story 1's viewer, the user finds a file by typing part of its name, or searches the project's text and taps a result to open the file at that line."
+verify = "Find a file by part of its name, search a word, and tap a result to land on its line."
+covers = ["E03-REQ-04", "E03-REQ-05"]
+okrs = ["OKR-1"]
+invariants = []
+after = [1]
+hitl = false
+risk = "low"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Fix by hand"
+description = "On story 1's viewer, the user edits a file and saves it. The hand edit shows in Changes like any other change. If the agent changed the file meanwhile, the save is refused and both versions are shown, so neither is lost."
+verify = "Edit a file and save; see it in Changes. Have the agent change it while editing; the save is refused and both versions are kept."
+covers = ["E03-REQ-06", "E03-REQ-07", "E03-REQ-08"]
+okrs = ["OKR-1"]
+invariants = ["INV-4", "INV-7"]
+after = [1]
+hitl = false
+risk = "high"
+refine = true
