@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The Chat surface (EXPERIENCE.md option E, alpha scope): header, stream, cards, prompt bar, project picker.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { sameMoment, type ChangeMoment } from '~/composables/useOmnod'
 
 type View = 'chat' | 'projects' | 'sessions' | 'settings'
 type Go = View | 'changes' | 'files'
@@ -10,8 +11,9 @@ type Overlay = 'projects' | 'sessions' | 'settings'
  * stack, so Android back and ‹ step back through exactly what was shown. A full-screen overlay is
  * always alone; otherwise sheets (Changes, Files) and screens (a diff, the file view) stack: a
  * sheet opens over the screen under it, and a screen opened from a sheet has the sheet under it.
+ * A diff with `moment` is a change card's then-diff (story 2.4).
  */
-type Layer = { k: Overlay | 'changes' | 'files' } | { k: 'diff' | 'file', path: string }
+type Layer = { k: Overlay | 'changes' | 'files' } | { k: 'diff' | 'file', path: string, moment?: ChangeMoment }
 
 const omnod = useOmnod()
 const s = omnod.state
@@ -54,7 +56,19 @@ const changeCount = computed<number | 'many' | null>(() => s.changes?.repo ? (s.
 const diffFile = computed(() => s.changes?.files.find(f => f.path === s.diffPath) ?? null)
 
 const sameLayer = (a: Layer, b: Layer) => a.k === b.k && ('path' in a ? a.path : '') === ('path' in b ? b.path : '')
-const entry = (st: Layer[]) => ({ omnod: st.at(-1)?.k ?? 'chat', stack: st.map(l => ({ ...l })) })
+  && sameMoment('moment' in a ? a.moment : null, 'moment' in b ? b.moment : null)
+const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+/** A then-diff's moment from a history entry: kept only with good ids. */
+function parseAt(v: unknown): ChangeMoment | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const { staged, working } = v as Record<string, unknown>
+  const at: ChangeMoment = {}
+  if (typeof staged === 'string' && HEX.test(staged)) at.staged = staged
+  if (typeof working === 'string' && HEX.test(working)) at.working = working
+  return at.staged || at.working ? at : undefined
+}
+// Plain data only (a JSON copy): history.pushState cannot clone Vue's reactive proxies.
+const entry = (st: Layer[]) => ({ omnod: st.at(-1)?.k ?? 'chat', stack: JSON.parse(JSON.stringify(st)) as Layer[] })
 /** A history entry's stack, checked: anything else counts as chat. */
 function parseStack(v: unknown): Layer[] {
   if (!Array.isArray(v)) return []
@@ -62,7 +76,11 @@ function parseStack(v: unknown): Layer[] {
   for (const l of v) {
     if (!l || typeof l !== 'object') return []
     const k = (l as any).k, path = (l as any).path
-    if (k === 'diff' || k === 'file') { if (typeof path !== 'string') return []; out.push({ k, path }) }
+    if (k === 'diff' || k === 'file') {
+      if (typeof path !== 'string') return []
+      const moment = k === 'diff' ? parseAt((l as any).moment) : undefined
+      out.push(moment ? { k, path, moment } : { k, path })
+    }
     else if (['projects', 'sessions', 'settings', 'changes', 'files'].includes(k)) out.push({ k })
     else return []
   }
@@ -73,7 +91,7 @@ function parseStack(v: unknown): Layer[] {
 function apply(next: Layer[]) {
   stack.value = next
   const scr = screen.value
-  if (scr?.k === 'diff') { if (s.diffPath !== scr.path) omnod.openDiff(scr.path) } else omnod.closeDiff()
+  if (scr?.k === 'diff') { if (s.diffPath !== scr.path || !sameMoment(s.diffAt, scr.moment ?? null)) omnod.openDiff(scr.path, scr.moment) } else omnod.closeDiff()
   if (scr?.k === 'file') omnod.showFile(scr.path)
   else omnod.hideFile()
 }
@@ -118,13 +136,22 @@ function openSheet(k: 'changes' | 'files') {
   if (t && st.at(-2)?.k === k && t.k === (k === 'changes' ? 'diff' : 'file')) { history.back(); return }
   navigate([...sheetBase(), { k }])
 }
-/** From the list or a change card: the diff opens with the Changes list under it for ‹ back. */
-function openDiff(path: string) {
+/**
+ * From the list or a change card: the diff opens with the Changes list under it for ‹ back. A
+ * card's moment (`at`) opens the diff its counts describe (story 2.4).
+ */
+function openDiff(path: string, at?: ChangeMoment) {
   if (overlay.value) return
   const st = stack.value
   const t = st.at(-1)
   const base = t?.k === 'changes' ? st : t?.k === 'diff' ? st.slice(0, -1) : [...sheetBase(), { k: 'changes' } as Layer]
-  navigate([...base, { k: 'diff', path }])
+  // A plain copy: the card's `at` is a reactive proxy, which history.pushState cannot clone.
+  const moment = at ? { ...(at.staged ? { staged: at.staged } : {}), ...(at.working ? { working: at.working } : {}) } : null
+  navigate([...base, moment ? { k: 'diff', path, moment } : { k: 'diff', path }])
+}
+/** A then-diff's "Current diff": the live diff takes its place, with the nod bar. */
+function openCurrentDiff() {
+  if (s.diffPath) openDiff(s.diffPath)
 }
 /** E03-REQ-02: from the Files sheet the file opens with the sheet under it for ‹ back. */
 function openFile(path: string) {
@@ -404,7 +431,9 @@ function onGo(v: Go | (() => void)) {
       :path="s.diffPath"
       :diff="s.diff"
       :file="diffFile"
+      :then="!!s.diffAt"
       @back="back"
+      @current="openCurrentDiff"
     />
     <LazyFileView
       v-else-if="screen?.k === 'file' && s.filePath"

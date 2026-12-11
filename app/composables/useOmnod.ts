@@ -13,8 +13,16 @@ export type Item =
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
-  /** `live`: its turn runs, the counts come from the Changes list; then `add`/`del` are frozen in. */
-  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: boolean, added?: boolean, live?: boolean }
+  /**
+   * `live`: its turn runs, the counts come from the Changes list; then `add`/`del` are frozen in.
+   * `at`: the git objects of that moment (story 2.4); tapping the card shows them as the then-diff.
+   */
+  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: boolean, added?: boolean, live?: boolean, at?: ChangeMoment }
+/** A change card's moment: git object ids of the staged and the working text it counted. */
+export interface ChangeMoment { staged?: string, working?: string }
+/** Two moments are the same card's (null: the live diff). */
+export const sameMoment = (a: ChangeMoment | null | undefined, b: ChangeMoment | null | undefined) =>
+  !!a === !!b && (a?.staged ?? '') === (b?.staged ?? '') && (a?.working ?? '') === (b?.working ?? '')
 export type Card =
   | { id: string, kind: 'permission', tool: string, summary: string, plan?: string }
   | { id: string, kind: 'question', questions: Question[] }
@@ -67,6 +75,8 @@ export interface Diff {
   /** INV-4: echoed with every nod, so the server can refuse when the file moved on */
   stagedHash?: string
   workingHash?: string
+  /** a change card's moment (story 2.4): read-only history, no nods */
+  then?: boolean
 }
 
 /** One change as the diff view has it (a `@codemirror/merge` chunk's ranges). */
@@ -101,6 +111,8 @@ interface State {
   changes: Changes | null
   /** the open diff's file, and its copies once they arrive */
   diffPath: string | null
+  /** the open diff's moment when it is a change card's then-diff, null for the live diff */
+  diffAt: ChangeMoment | null
   diff: Diff | null
   /** bumped when the server refused a nod as stale: the diff view rebuilds from the new copies */
   diffRebuild: number
@@ -140,6 +152,7 @@ const state = reactive<State>({
   sessionId: null,
   changes: null,
   diffPath: null,
+  diffAt: null,
   diff: null,
   diffRebuild: 0,
   undo: null,
@@ -236,6 +249,12 @@ function onMessage(raw: string) {
         // The server dropped the old project's open file with it.
         state.filePath = null
         state.file = null
+        // A then-diff is a card of the old project's: it closes rather than be asked for here.
+        if (state.diffAt) {
+          state.diffPath = null
+          state.diffAt = null
+          state.diff = null
+        }
       }
       state.project = m.project
       // A project opened: an old New project refusal must not come back with the picker.
@@ -249,7 +268,7 @@ function onMessage(raw: string) {
       state.sessionId = m.sessionId ?? null
       if (m.changes !== undefined) state.changes = m.changes ?? null
       // A reconnect or another project: ask again for the open diff.
-      if (state.diffPath) send({ t: 'diff', path: state.diffPath })
+      if (state.diffPath) send({ t: 'diff', path: state.diffPath, ...(state.diffAt ? { at: state.diffAt } : {}) })
       if (state.filePath) send({ t: 'read', path: state.filePath })
       if (state.cards[0]) say('waiting for you. ' + cardWords(state.cards[0]))
       break
@@ -335,11 +354,14 @@ function onMessage(raw: string) {
       }
       break
     case 'diff':
-      if (m.path === state.diffPath) {
+      // A then-diff and a live diff of the same file never stand in for each other.
+      // A then-diff only for the moment asked for (two cards may share a path).
+      if (m.path === state.diffPath && (m.then ? !!state.diffAt && sameMoment(m.at, state.diffAt) : !state.diffAt)) {
         state.diff = {
           path: m.path, status: m.status, staged: m.staged ?? null, working: m.working ?? null, binary: !!m.binary,
           ...(typeof m.note === 'string' ? { note: m.note } : {}),
-          ...(typeof m.stagedHash === 'string' && typeof m.workingHash === 'string' ? { stagedHash: m.stagedHash, workingHash: m.workingHash } : {}),
+          ...(!m.then && typeof m.stagedHash === 'string' && typeof m.workingHash === 'string' ? { stagedHash: m.stagedHash, workingHash: m.workingHash } : {}),
+          ...(m.then ? { then: true } : {}),
         }
       }
       break
@@ -351,6 +373,7 @@ function onMessage(raw: string) {
         it.del = m.del
         if (m.binary) it.binary = true
         if (m.added) it.added = true
+        if (m.at && typeof m.at === 'object') it.at = { ...m.at }
         delete it.live
       }
       break
@@ -443,15 +466,21 @@ export function useOmnod() {
     resume: (id: string) => send({ t: 'resume', id }),
     newSession: () => send({ t: 'new_session' }),
     recheck: () => send({ t: 'recheck' }),
-    /** E02-REQ-03: the server sends the file's copies now and whenever it changes. */
-    openDiff: (path: string) => {
-      if (state.diffPath !== path) state.diff = null
+    /**
+     * E02-REQ-03: the server sends the file's copies now and whenever it changes. With `at` (a
+     * change card's moment, story 2.4) it sends that moment's copies once instead.
+     */
+    openDiff: (path: string, at?: ChangeMoment | null) => {
+      const moment = at && (at.staged || at.working) ? { ...at } : null
+      if (state.diffPath !== path || !sameMoment(state.diffAt, moment)) state.diff = null
       state.diffPath = path
-      send({ t: 'diff', path })
+      state.diffAt = moment
+      send({ t: 'diff', path, ...(moment ? { at: moment } : {}) })
     },
     closeDiff: () => {
       if (state.diffPath === null) return
       state.diffPath = null
+      state.diffAt = null
       state.diff = null
       send({ t: 'diff_close' })
     },

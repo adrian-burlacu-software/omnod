@@ -387,6 +387,9 @@ button:disabled { cursor: default; opacity: 0.55; }
 .diff-note { padding: var(--s3); margin: 0; }
 .diff-body { flex: 1; min-height: 0; overflow: hidden; }
 
+/* A change card's then-diff (story 2.4): history; no bar, a word and a way to the live diff in the header */
+.then-current { flex: none; min-height: var(--touch); padding: 0 var(--s2); }
+
 /* The nod bar (story 2.2): whole file, then next change and the change in view */
 .nod-bar {
   flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2);

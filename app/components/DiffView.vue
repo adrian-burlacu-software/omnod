@@ -4,16 +4,18 @@
 // updates are applied as edits, so the view keeps its scroll position while the file changes.
 // The nod bar (story 2.2) sits on top: next change steps through the view's own chunks, the one in
 // view is outlined, and after a nod the view stays at the next remaining change.
+// A change card's then-diff (story 2.4, `then`) is history: "As it was then", no nod bar, and a
+// "Current diff" button while the file has a live change, which opens the live diff instead.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChangeSet, Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { BlockType, EditorView, layer, RectangleMarker } from '@codemirror/view'
 import { getChunks, getOriginalDoc, originalDocChangeEffect, unifiedMergeView, type Chunk } from '@codemirror/merge'
 import { codeLanguage, codeTint as tint, normText as norm, readOnlyCode, textEdits as edit } from '~/utils/editor'
-import type { ChangedFile, Diff } from '~/composables/useOmnod'
+import { useOmnod, type ChangedFile, type Diff } from '~/composables/useOmnod'
 import { baseName, changeWords, dirName, nextChange } from '~/utils/changes'
 
-const props = defineProps<{ path: string, diff: Diff | null, file: ChangedFile | null }>()
-const emit = defineEmits<{ back: [] }>()
+const props = defineProps<{ path: string, diff: Diff | null, file: ChangedFile | null, then?: boolean }>()
+const emit = defineEmits<{ back: [], current: [] }>()
 const omnod = useOmnod()
 const host = ref<HTMLElement | null>(null)
 const backBtn = ref<HTMLButtonElement | null>(null)
@@ -204,7 +206,7 @@ async function nodChange(verdict: 'accept' | 'reject') {
   }
 }
 
-watch(() => props.path, () => { destroy(); current.value = -1 })
+watch(() => [props.path, !!props.then], () => { destroy(); current.value = -1 })
 watch(() => props.diff, () => { void nextTick(render) })
 // A stale refusal: rebuild from the new copies, so the changes are counted as the server counts them.
 watch(() => omnod.state.diffRebuild, async () => {
@@ -230,13 +232,22 @@ onBeforeUnmount(destroy)
       <h1 id="diff-title" class="diff-title">
         <span class="cname">{{ baseName(path) }}</span>
         <span v-if="dirName(path)" class="cdir">{{ dirName(path) }}</span>
-        <span class="sr-only">: {{ changeWords(file) }}</span>
+        <span v-if="then" class="sr-only">: as it was then</span>
+        <span v-else class="sr-only">: {{ changeWords(file) }}</span>
       </h1>
-      <ChangeCounts v-if="file" :file="file" />
-      <span v-else class="cword" aria-hidden="true">no changes</span>
+      <template v-if="!then">
+        <ChangeCounts v-if="file" :file="file" />
+        <span v-else class="cword" aria-hidden="true">no changes</span>
+      </template>
+      <!-- Story 2.4: a change card's moment is history: no bar (the user wanted the room), just a
+           word in the header and, when the file has a live change, a way to it. -->
+      <template v-else>
+        <span class="cword" aria-hidden="true">then</span>
+        <button v-if="file" class="btn then-current" aria-label="Current diff" @click="emit('current')">now ›</button>
+      </template>
     </div>
     <NodBar
-      v-if="diff && !diff.note"
+      v-if="!then && diff && !diff.note"
       :file="canFile" :changes="canChange" :count="count" :current="current" :busy="busy"
       @file="nodFile" @next="next" @change="nodChange"
     />

@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
 import { basename } from 'node:path'
-import { pathInside } from './git'
+import { pathInside, vetSnapshot, type ChangeSnapshot } from './git'
 import { normalize, parseLine, type AgentCommand, type AgentModel, type Question, type UiEvent } from './normalize'
 
 /** The spike's arguments plus the starting mode (E01-REQ-11); no model, settings or tool overrides. */
@@ -63,11 +63,12 @@ export type Item =
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
   /**
-   * A change card: one per changed file per session. `live` while the turn that made it runs (the
+   * A change card: one per changed file per turn (between turns, one per burst of edits). `live` while the turn that made it runs (the
    * phone shows the Changes list's counts); at that turn's end `add`/`del` are frozen into it and it
-   * never changes again (the user, 2026-12-11).
+   * never changes again (the user, 2026-12-11). `at`: the git objects of that moment (story 2.4),
+   * so tapping the card shows the diff its counts describe; absent on older cards and outside git.
    */
-  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: true, added?: true, live?: true }
+  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: true, added?: true, live?: true, at?: ChangeSnapshot }
 
 export type Card =
   /** `plan` is set for ExitPlanMode: Claude has a plan and wants to start (always a card). */
@@ -86,8 +87,8 @@ export type Wire =
   | { t: 'ended', ended: boolean }
   | { t: 'info', info: SessionInfo }
   | { t: 'note', text: string }
-  /** A live change card's counts, frozen at its turn's end. */
-  | { t: 'freeze', id: number, add: number, del: number, binary?: true, added?: true }
+  /** A live change card's counts, frozen at its turn's end, with that moment's objects (story 2.4). */
+  | { t: 'freeze', id: number, add: number, del: number, binary?: true, added?: true, at?: ChangeSnapshot }
 
 /**
  * How an AskUserQuestion answer goes back. 'allow' sends the answers in updatedInput (checked live
@@ -126,6 +127,8 @@ export function restoreItems(raw: readonly Record<string, unknown>[]): Item[] {
         if (count(r.add) && count(r.del)) { it.add = r.add as number; it.del = r.del as number }
         if (r.binary === true) it.binary = true
         if (r.added === true) it.added = true
+        const at = it.add !== undefined ? vetSnapshot(r.at) : null
+        if (at) it.at = at
         out.push(it)
         break
       }
@@ -171,6 +174,14 @@ export class ClaudeSession extends EventEmitter {
   private proc: ChildProcessWithoutNullStreams | null = null
   private pending = new Map<string, { card: Card, input: Record<string, unknown> }>()
   private turns = 0
+  /** Turns sent in this process: a card made between turns stands until the next one. */
+  private turnNo = 0
+  /** Cards made between turns, by item id, with the turnNo then. */
+  private betweenCards = new Map<number, number>()
+  /** Story 2.4: each live card's latest snapshot, with the counts of the poll it matches. */
+  private liveSnaps = new Map<number, { counts: ChangeCounts, at: ChangeSnapshot }>()
+  /** The file signature each live card was last snapshotted at (tried, kept or not). */
+  private liveSnapSig = new Map<number, string>()
   /** The last counts seen for each live change card, by item id. */
   private liveCounts = new Map<number, ChangeCounts>()
   private currentText: number | null = null
@@ -318,25 +329,51 @@ export class ClaudeSession extends EventEmitter {
   }
 
   /**
-   * A change card for `path`, once per path in this session's own items (Q2a): placed where Omnod
-   * first sees the file change. Returns false when the session already has one.
+   * A change card for `path`, once per file per turn (Q2a, story 2.4): placed where Omnod first
+   * sees the file change in that turn; between turns, once per burst of edits until a turn runs.
+   * Returns false when that card already exists.
    */
   noteChange(path: string, counts?: ChangeCounts): boolean {
-    const had = this.items.find((i, n) => n >= this.ownFrom && i.k === 'change' && i.path === path)
-    if (had) {
-      if (had.k === 'change' && had.live && counts) this.liveCounts.set(had.id, counts)
+    const had = this.items.findLast((i, n) => n >= this.ownFrom && i.k === 'change' && i.path === path)
+    // One card per file per turn: this turn's live card takes the counts.
+    if (had?.k === 'change' && had.live) {
+      if (counts) this.liveCounts.set(had.id, counts)
       return false
     }
+    // One outside edit burst, one card: a card made between turns stands until a turn runs.
+    if (had && !this.busy && this.betweenCards.get(had.id) === this.turnNo) return false
     const c = counts ?? { add: 0, del: 0 }
     if (this.busy) {
       const id = newId()
       if (counts) this.liveCounts.set(id, counts)
       this.push({ k: 'change', id, path, live: true })
     } else {
-      // Not during a turn (a hand edit between turns): frozen at once.
-      this.push({ k: 'change', id: newId(), path, add: c.add, del: c.del, ...(c.binary ? { binary: true as const } : {}), ...(c.added ? { added: true as const } : {}) })
+      // Not during a turn (a hand edit between turns): frozen at once; its snapshot follows.
+      const it: Extract<Item, { k: 'change' }> = { k: 'change', id: newId(), path, add: c.add, del: c.del, ...(c.binary ? { binary: true as const } : {}), ...(c.added ? { added: true as const } : {}) }
+      this.push(it)
+      this.betweenCards.set(it.id, this.turnNo)
+      if (counts) void this.attachSnapshots([it])
     }
     return true
+  }
+
+  /**
+   * Story 2.4: the git objects of frozen cards' moments, taken after the freeze (it never waits on
+   * them) and sent as a second `freeze` update. The owner attaches ids only when the objects'
+   * own counts equal the card's frozen counts (INV-7); otherwise the card keeps opening the
+   * current diff.
+   */
+  private async attachSnapshots(cards: Extract<Item, { k: 'change' }>[]) {
+    const want = cards.filter(it => !it.binary && typeof it.add === 'number' && typeof it.del === 'number')
+    if (!this.snapshotFor || !want.length) return
+    let snaps: (ChangeSnapshot | null)[] = []
+    try { snaps = await this.snapshotFor(want.map(it => ({ path: it.path, counts: { add: it.add!, del: it.del!, ...(it.added ? { added: true } : {}) } }))) } catch { return }
+    want.forEach((it, i) => {
+      const at = snaps[i]
+      if (!at || it.at || !this.items.includes(it)) return
+      it.at = at
+      this.emitWire({ t: 'freeze', id: it.id, add: it.add!, del: it.del!, ...(it.binary ? { binary: true as const } : {}), ...(it.added ? { added: true as const } : {}), at })
+    })
   }
 
   /** The turn ended: its live change cards take their last counts and never change again. */
@@ -349,34 +386,80 @@ export class ClaudeSession extends EventEmitter {
     }
   }
 
+  /**
+   * Story 2.4: a poll's files that have not changed since the poll before. A live card's file
+   * that settled at a new signature is snapshotted against that poll's counts and kept as the
+   * card's latest snapshot, so a file committed or accepted before the turn ends still freezes
+   * with a moment. A file written continuously is not hashed every poll.
+   */
+  async seeStable(files: readonly ({ path: string, sig: string } & ChangeCounts)[]): Promise<void> {
+    if (!this.snapshotFor) return
+    const todo: { it: Extract<Item, { k: 'change' }>, sig: string, counts: ChangeCounts }[] = []
+    for (const it of this.items) {
+      if (it.k !== 'change' || !it.live) continue
+      const f = files.find(x => x.path === it.path)
+      if (!f || f.binary || this.liveSnapSig.get(it.id) === f.sig) continue
+      this.liveSnapSig.set(it.id, f.sig)
+      todo.push({ it, sig: f.sig, counts: { add: f.add, del: f.del, ...(f.added ? { added: true } : {}) } })
+    }
+    if (!todo.length) return
+    let snaps: (ChangeSnapshot | null)[] = []
+    try { snaps = await this.snapshotFor(todo.map(t => ({ path: t.it.path, counts: t.counts }))) } catch { return }
+    todo.forEach((t, i) => {
+      const at = snaps[i]
+      // Still live and still at that signature: newer snapshots win.
+      if (at && t.it.live && this.liveSnapSig.get(t.it.id) === t.sig) this.liveSnaps.set(t.it.id, { counts: t.counts, at })
+    })
+  }
+
   /** Set by the owner: polls the changes now, so a freeze sees the file as it is at the turn's end. */
   settle: (() => Promise<void>) | null = null
   /** Set by the owner: the Changes list's counts for a path now, null when it is not listed. */
   countsFor: ((path: string) => ChangeCounts | null) | null = null
+  /**
+   * Set by the owner (story 2.4): the git objects of each card's moment, in order; null for a card
+   * whose objects would not show exactly its counts (or none can be taken: binary, outside git).
+   */
+  snapshotFor: ((cards: { path: string, counts: ChangeCounts }[]) => Promise<(ChangeSnapshot | null)[]>) | null = null
 
   /**
    * The turn ended: its live change cards are frozen, after one poll, with the Changes list's counts
    * then (the last known counts for a file no longer listed). Cards of a turn started meanwhile stay live.
+   * The snapshots of the cards frozen with the list's counts follow (story 2.4).
    */
   private freezeSoon() {
     const ids = new Set(this.items.filter(i => i.k === 'change' && i.live).map(i => i.id))
     if (!ids.size) return
     if (!this.settle) { this.freezeChanges(ids); return }
-    void this.settle().catch(() => {}).then(() => this.freezeChanges(ids))
+    void this.settle().catch(() => {}).then(() => { void this.attachSnapshots(this.freezeChanges(ids)) })
   }
 
-  private freezeChanges(ids: Set<number>) {
+  /**
+   * Freezes the live cards in `ids`; returns those frozen with the Changes list's counts (their
+   * snapshots follow). A file that left the list (committed, accepted, reverted) freezes with its
+   * latest live snapshot's counts and ids, so the card and its then-diff agree (INV-7).
+   */
+  private freezeChanges(ids: Set<number>): Extract<Item, { k: 'change' }>[] {
+    const listed: Extract<Item, { k: 'change' }>[] = []
     for (const it of this.items) {
       if (it.k !== 'change' || !it.live || !ids.has(it.id)) continue
-      const c = this.countsFor?.(it.path) ?? this.liveCounts.get(it.id) ?? { add: 0, del: 0 }
+      const counted = this.countsFor?.(it.path)
+      const snap = counted ? undefined : this.liveSnaps.get(it.id)
+      const at = snap?.at
+      const c = counted ?? snap?.counts ?? this.liveCounts.get(it.id) ?? { add: 0, del: 0 }
+      if (counted) listed.push(it)
       this.liveCounts.delete(it.id)
+      this.liveSnaps.delete(it.id)
+      this.liveSnapSig.delete(it.id)
       delete it.live
       it.add = c.add
       it.del = c.del
       if (c.binary) it.binary = true
       if (c.added) it.added = true
-      this.emitWire({ t: 'freeze', id: it.id, add: c.add, del: c.del, ...(c.binary ? { binary: true as const } : {}), ...(c.added ? { added: true as const } : {}) })
+      if (at) it.at = at
+      this.emitWire({ t: 'freeze', id: it.id, add: c.add, del: c.del, ...(c.binary ? { binary: true as const } : {}), ...(c.added ? { added: true as const } : {}), ...(at ? { at } : {}) })
     }
+    return listed
   }
 
   /**
@@ -398,6 +481,7 @@ export class ClaudeSession extends EventEmitter {
     this.push(item)
     if (!this.send({ type: 'user', message: { role: 'user', content } })) return false
     this.turns++
+    this.turnNo++
     this.emitWire({ t: 'busy', busy: true })
     return true
   }

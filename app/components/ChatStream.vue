@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useChatScale } from '~/composables/useChatScale'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { Card, Item } from '~/composables/useOmnod'
+import type { Card, ChangeMoment, Item } from '~/composables/useOmnod'
 
 const props = defineProps<{ items: readonly Item[], cards: readonly Card[], ended: boolean, empty: string, epoch: number, connected: boolean }>()
 const emit = defineEmits<{
-  allow: [id: string], deny: [id: string], answer: [id: string, answers: Record<string, string>], restart: [], diff: [path: string]
+  allow: [id: string], deny: [id: string], answer: [id: string, answers: Record<string, string>], restart: [], diff: [path: string, at?: ChangeMoment]
 }>()
 
 const scroller = ref<HTMLElement | null>(null)
@@ -90,7 +90,7 @@ function onUp(e: PointerEvent) {
         v-for="it in items" :key="it.id" :item="it"
         :can-restart="ended && it.id === lastId()"
         @restart="emit('restart')"
-        @diff="p => emit('diff', p)"
+        @diff="(p, at) => emit('diff', p, at)"
       />
       <template v-for="c in cards" :key="`${c.id}:${epoch}`">
         <PermissionCard

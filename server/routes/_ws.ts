@@ -131,6 +131,14 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       break
     }
     case 'diff':
+      if (m.at !== undefined && m.at !== null) {
+        // Story 2.4: a change card's moment, once (no subscription): read-only history. A live
+        // diff this phone had open stops, so its updates never land on the then-diff.
+        changeWatcher.unsubscribe(peer.id)
+        if (typeof m.path !== 'string' || m.path.length > 4096) return fail('That file is outside the project.')
+        hub.send(peer, await readThenDiff(currentProjectPath(), m.path, m.at))
+        break
+      }
       // E02-REQ-03: this phone gets the file's staged and working copies now and on every change.
       await changeWatcher.subscribe(peer, m.path)
       break

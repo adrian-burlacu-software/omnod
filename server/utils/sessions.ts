@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { findClaude, probeAgent, type AgentState } from './claude'
 import { ClaudeSession, isMode, newId, validModel, restoreItems, type Item, type Wire } from './session'
 import { hub } from './hub'
-import { changeWatcher, type ChangedFile } from './changes'
+import { changeWatcher, type ChangedFile, type StableFile } from './changes'
 import { createProject, ensureGit, expandPath } from './projects'
 import { loadAgentSettings, loadSessions, loadTranscript, markGone, recordSession, saveAgentSettings, saveTranscript, touch, type SessionEntry } from './store'
 
@@ -72,6 +72,11 @@ changeWatcher.on('list', (files: ChangedFile[]) => {
   currentSession()?.seeCounts(files.map(f => ({ ...f, added: f.status === 'added' })))
 })
 
+// Story 2.4: live change cards are snapshotted once their file has settled for a poll.
+changeWatcher.on('stable', (files: StableFile[]) => {
+  void currentSession()?.seeStable(files.map(f => ({ path: f.path, sig: f.sig, add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}), ...(f.status === 'added' ? { added: true } : {}) })))
+})
+
 // Q2a: a file that changed during the session gets one change card in its stream.
 changeWatcher.on('fresh', (paths: string[]) => {
   const s = currentSession()
@@ -126,6 +131,8 @@ function wire(s: ClaudeSession) {
     const f = mine() ? changeWatcher.snapshot()?.files.find(x => x.path === p) : undefined
     return f ? { add: f.add, del: f.del, ...(f.binary ? { binary: true } : {}), ...(f.status === 'added' ? { added: true } : {}) } : null
   }
+  // Story 2.4: the git objects of frozen cards' moments, kept only when they show the frozen counts.
+  s.snapshotFor = cards => (mine() ? changeWatcher.snapshotsOf(cards) : Promise.resolve(cards.map(() => null)))
   savers.set(s, save)
   if (s.resumeId) recorded.add(s.resumeId)
   s.on('wire', (w: Wire) => {

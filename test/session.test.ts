@@ -69,9 +69,12 @@ describe('ClaudeSession against the fake CLI', () => {
     expect(wire.find(w => w.t === 'freeze')).toEqual({ t: 'freeze', id: card.id, add: 3, del: 1 })
     // The freeze comes before busy:false, so a saved transcript has the counts.
     expect(wire.findIndex(w => w.t === 'freeze')).toBeLessThan(wire.findLastIndex(w => w.t === 'busy'))
-    // Later changes never move a frozen card.
-    expect(s.noteChange('a.ts', { add: 9, del: 9 })).toBe(false)
+    // Later changes never move a frozen card: an edit after its turn gets a card of its own.
+    expect(s.noteChange('a.ts', { add: 9, del: 9 })).toBe(true)
     expect(card).toMatchObject({ add: 3, del: 1 })
+    expect(s.items.at(-1)).toMatchObject({ k: 'change', path: 'a.ts', add: 9, del: 9 })
+    // The same burst of edits between turns keeps that one card.
+    expect(s.noteChange('a.ts', { add: 10, del: 9 })).toBe(false)
     // A hand edit between turns: frozen at once.
     s.noteChange('b.bin', { add: 0, del: 0, binary: true })
     expect(s.items.at(-1)).toMatchObject({ k: 'change', path: 'b.bin', add: 0, del: 0, binary: true })

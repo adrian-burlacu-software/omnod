@@ -1,7 +1,8 @@
 // Git for the open project: no shell, a timeout, a size cap, and the paths git prints kept only
 // while they stay inside the project. The readers never write (GIT_OPTIONAL_LOCKS=0 also stops
-// `git status` from refreshing the index on its own); `gitWrite` is the one way to write, and the
-// nods (nod.ts) use it for the index only: never a commit, `HEAD`, a branch or a remote.
+// `git status` from refreshing the index on its own); `gitWrite` is the one way to write: the nods
+// (nod.ts) use it for the index, and change-card snapshots (changes.ts) for loose objects only;
+// never a commit, `HEAD`, a branch or a remote.
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 
@@ -108,4 +109,24 @@ export async function indexEntry(root: string, rel: string): Promise<IndexEntry 
 export async function gitPrefix(root: string): Promise<string | null> {
   const out = await git(root, ['rev-parse', '--show-prefix'])
   return out === null ? null : out.trim()
+}
+
+/**
+ * A change card's moment (E02-REQ-13): the git objects of the staged and the working text the
+ * card counted. No `staged`: the file was new (empty text); no `working`: it was deleted.
+ */
+export interface ChangeSnapshot { staged?: string, working?: string }
+
+/** A git object id as Omnod accepts one: 40 (SHA-1) or 64 (SHA-256) lowercase hex characters. */
+export const isOid = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)
+
+/** A snapshot from the wire or a saved transcript, vetted: null unless it holds at least one good id. */
+export function vetSnapshot(v: unknown): ChangeSnapshot | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>
+  if ((o.staged !== undefined && !isOid(o.staged)) || (o.working !== undefined && !isOid(o.working))) return null
+  const out: ChangeSnapshot = {}
+  if (isOid(o.staged)) out.staged = o.staged
+  if (isOid(o.working)) out.working = o.working
+  return out.staged || out.working ? out : null
 }

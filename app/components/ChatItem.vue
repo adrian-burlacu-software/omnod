@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // One stream entry. Its own component, so a text delta re-renders only this message.
 import { computed } from 'vue'
-import type { Item } from '~/composables/useOmnod'
+import type { ChangeMoment, Item } from '~/composables/useOmnod'
 import { baseName } from '~/utils/changes'
 
 const props = defineProps<{ item: Item, canRestart: boolean }>()
-const emit = defineEmits<{ restart: [], diff: [path: string] }>()
+const emit = defineEmits<{ restart: [], diff: [path: string, at?: ChangeMoment] }>()
 
 // A change card's counts: live from the Changes list while its turn runs, then frozen into the item
 // by the server at that turn's end, so the card never changes afterwards (the user, 2026-12-11).
@@ -42,11 +42,12 @@ const countWords = computed(() => {
     @restart="emit('restart')"
   />
   <!-- A change card records that the file changed here: `✎ name +n −n`. No "no changes" state;
-       tapping it opens the file's current diff. Live state lives in the Changes sheet. -->
+       tapping a frozen card with its moment opens the diff its counts describe (story 2.4); a live
+       card, or an older one without a moment, opens the file's current diff. -->
   <button
     v-else-if="item.k === 'change'" class="change-card" :title="item.path"
     :aria-label="`Changed ${item.path}${countWords}. Open diff`"
-    @click="emit('diff', item.path)"
+    @click="item.at && !item.live ? emit('diff', item.path, item.at) : emit('diff', item.path)"
   >
     <span class="cfile-line"><span aria-hidden="true">✎</span> <span class="cname">{{ baseName(item.path) }}</span></span>
     <span v-if="counts" class="counts" aria-hidden="true">

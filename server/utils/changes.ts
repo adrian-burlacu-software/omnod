@@ -2,12 +2,14 @@
 // from git's staged copy, whoever changed them. Polled, not watched: a recursive fs.watch blocks
 // for about 2 s over node_modules on the phone, and polling catches every writer.
 // Read-only: `git status`, `git diff --numstat`, `git ls-files` and `git cat-file`, never a command
-// that writes (the nods' writes live in nod.ts).
+// that writes (the nods' writes live in nod.ts), with one exception: a change card's snapshot
+// (story 2.4) writes its working text into git's object store (`hash-object -w`): an object only,
+// never a ref, the index or the working tree.
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createReadStream, promises as fsp } from 'node:fs'
 import { join, sep } from 'node:path'
-import { gitBuffer, gitPrefix, indexEntry, pathInside, splitNul, type IndexEntry } from './git'
+import { gitBuffer, gitPrefix, gitWrite, indexEntry, isOid, pathInside, splitNul, vetSnapshot, type ChangeSnapshot, type IndexEntry } from './git'
 import { hub, type HubPeer } from './hub'
 
 export const POLL_MS = 1500
@@ -51,10 +53,18 @@ export interface DiffMessage {
    */
   stagedHash?: string
   workingHash?: string
+  /** a change card's moment (story 2.4): read-only history, never nodded, never resent */
+  then?: true
+  /** with `then`: the moment's ids, echoed so the phone shows only the moment it asked for */
+  at?: ChangeSnapshot
 }
+
 
 /** One scanned file with its signature: status, counts, size and mtime. */
 export interface ScannedFile extends ChangedFile { sig: string }
+
+/** A listed file whose signature has not changed since the previous poll (the 'stable' event). */
+export type StableFile = ScannedFile
 
 /** `error`: it exists (or may) but could not be read now, for example EMFILE. */
 type Read = { kind: 'text', text: string, size: number, buf: Buffer, mode: number } | { kind: 'binary' } | { kind: 'missing' } | { kind: 'error' }
@@ -246,6 +256,115 @@ export async function readDiff(root: string, _prefix: string, rel: string, statu
   return msg({ staged: staged?.text ?? '', working: working.kind === 'text' ? working.text : null, ...hashes })
 }
 
+/** The counts a change card froze: what its snapshot must show exactly (INV-7). */
+export interface CardCounts { add: number, del: number, added?: boolean }
+
+/**
+ * Story 2.4: a change card's snapshot. The staged id is the index entry's blob (already in the
+ * object store: nothing written); the working text is written as a blob with
+ * `hash-object -w --path=<p> --stdin` (an object only: no ref, no index or working-tree change).
+ * Skipped (null) for a binary, over-512-KB or unreadable working file, a link, a submodule and an
+ * unmerged entry. A deleted file has no working id, a new one no staged id.
+ * INV-7: the two texts' own +/− (counted as the poll counts: numstat, or lines for a new or deleted
+ * file) must equal the card's frozen counts; otherwise null, and the card opens the current diff.
+ * Callers rule out paths with a clean filter first (see filteredPaths).
+ */
+export async function snapshotChange(root: string, rel: string, counts: CardCounts): Promise<ChangeSnapshot | null> {
+  if (!pathInside(rel)) return null
+  const entry = await indexEntry(root, rel)
+  if (entry === undefined) return null
+  if (entry && (entry.conflict || entry.mode === '160000' || entry.mode === '120000' || !isOid(entry.oid))) return null
+  const working = await readWorking(root, rel)
+  if (working.kind === 'error' || working.kind === 'binary') return null
+  const snap: ChangeSnapshot = {}
+  if (entry) snap.staged = entry.oid
+  let add: number, del: number
+  if (working.kind === 'text') {
+    const r = await gitWrite(root, ['hash-object', '-w', `--path=${rel}`, '--stdin'], { input: working.buf })
+    const oid = r.stdout.trim()
+    if (r.code !== 0 || !isOid(oid)) return null
+    snap.working = oid
+    if (!entry) { add = countLines(working.text); del = 0 }
+    else {
+      const out = await gitBuffer(root, ['diff', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', entry.oid, oid])
+      if (out === null || out === 'too-big') return null
+      const m = /^(-|\d+)\t(-|\d+)\t/.exec(decode(out))
+      if (m && m[1] === '-') return null
+      add = m ? Number(m[1]) : 0
+      del = m ? Number(m[2]) : 0
+    }
+  } else {
+    if (!entry) return null
+    const staged = await readStaged(root, entry)
+    if (!staged || staged === 'binary') return null
+    add = 0
+    del = countLines(staged.text)
+  }
+  if (add !== counts.add || del !== counts.del) return null
+  return snap
+}
+
+/**
+ * The paths (of `paths`) with a `filter` attribute set: `hash-object --path` would run their clean
+ * filter (git-lfs and the like, external programs), so they get no snapshot. One `check-attr` call;
+ * when it fails, every path counts as filtered.
+ */
+export async function filteredPaths(root: string, paths: string[]): Promise<Set<string>> {
+  const all = new Set(paths)
+  if (!paths.length) return all
+  const out = await gitBuffer(root, ['check-attr', '-z', 'filter', '--', ...paths], { maxBytes: 1024 * 1024 })
+  if (out === null || out === 'too-big') return all
+  const f = decode(out).split('\0')
+  const set = new Set<string>()
+  const seen = new Set<string>()
+  for (let i = 0; i + 2 < f.length; i += 3) {
+    seen.add(f[i]!)
+    if (f[i + 2] !== 'unspecified' && f[i + 2] !== 'unset') set.add(f[i]!)
+  }
+  for (const p of paths) if (!seen.has(p)) set.add(p)
+  return set
+}
+
+/** Story 2.4: the snapshots of a freeze's cards, in order: one filter check, a few files at a time. */
+export async function snapshotChanges(root: string, cards: { path: string, counts: CardCounts }[]): Promise<(ChangeSnapshot | null)[]> {
+  const ok = cards.filter(c => pathInside(c.path))
+  const filtered = await filteredPaths(root, [...new Set(ok.map(c => c.path))])
+  return mapLimit(cards, SNAPSHOT_LIMIT, c => (pathInside(c.path) && !filtered.has(c.path) ? snapshotChange(root, c.path, c.counts).catch(() => null) : Promise.resolve(null)))
+}
+
+/** Snapshots taken at once in one freeze. */
+const SNAPSHOT_LIMIT = 3
+
+/** A blob's text by id: 'binary' when it is not text or too big, 'missing' when git has no such blob. */
+async function readBlob(root: string, oid: string): Promise<string | 'binary' | 'missing'> {
+  const out = await gitBuffer(root, ['cat-file', 'blob', oid], { maxBytes: MAX_DIFF_BYTES })
+  if (out === 'too-big') return 'binary'
+  if (out === null) return 'missing'
+  return isText(out) ? decode(out) : 'binary'
+}
+
+export const GONE_VERSION = 'This version is no longer available'
+
+/**
+ * Story 2.4: the diff a change card counted, read from its two objects with `git cat-file blob`
+ * in the card's own project. Read-only history: no hashes, so it can never be nodded. A pruned
+ * object reads GONE_VERSION. The ids are vetted again here, before any git call.
+ */
+export async function readThenDiff(root: string | null, rel: string, at: unknown): Promise<DiffMessage> {
+  const snap = vetSnapshot(at)
+  const status: DiffMessage['status'] = !snap?.staged ? 'added' : !snap.working ? 'deleted' : 'modified'
+  const msg = (o: Partial<DiffMessage>): DiffMessage => ({ t: 'diff', path: rel, status, staged: null, working: null, then: true, ...(snap ? { at: snap } : {}), ...o })
+  if (!root) return msg({ note: 'Pick a project first.' })
+  if (!pathInside(rel)) return msg({ note: 'That file is outside the project.' })
+  if (!snap) return msg({ note: GONE_VERSION })
+  if (await gitPrefix(root) === null) return msg({ note: 'Not a git repository' })
+  const staged = snap.staged ? await readBlob(root, snap.staged) : ''
+  const working = snap.working ? await readBlob(root, snap.working) : null
+  if (staged === 'missing' || working === 'missing') return msg({ note: GONE_VERSION })
+  if (staged === 'binary' || working === 'binary') return msg({ binary: true })
+  return msg({ staged, working })
+}
+
 interface Sink {
   readonly size: number
   broadcast: (msg: unknown) => void
@@ -377,6 +496,13 @@ export class ChangeWatcher extends EventEmitter {
 
   unsubscribe(peerId: string) { this.subs.delete(peerId) }
 
+  /** Story 2.4: the snapshots of a freeze's cards in the open project; nulls outside git. */
+  async snapshotsOf(cards: { path: string, counts: CardCounts }[]): Promise<(ChangeSnapshot | null)[]> {
+    const root = this.root
+    if (!root || !this.state?.repo) return cards.map(() => null)
+    return snapshotChanges(root, cards)
+  }
+
   private statusOf(path: string): ChangeStatus | 'clean' {
     return this.state?.files.find(f => f.path === path)?.status ?? 'clean'
   }
@@ -433,12 +559,15 @@ export class ChangeWatcher extends EventEmitter {
       return
     }
     const fresh: string[] = []
+    const stable: StableFile[] = []
     const next = new Map<string, string>()
     const files: ChangedFile[] = scanned.map(({ sig, ...f }) => {
       next.set(f.path, sig)
       if (!this.baseline && this.sigs.get(f.path) !== sig && !this.held.has(f.path)) {
         fresh.push(f.path)
         f.changing = true
+      } else if (!this.baseline && this.sigs.get(f.path) === sig) {
+        stable.push({ ...f, sig })
       }
       return f
     })
@@ -447,6 +576,8 @@ export class ChangeWatcher extends EventEmitter {
     files.sort((x, y) => treeOrder(x.path, y.path))
     this.publish({ repo: true, files })
     if (fresh.length) this.emit('fresh', fresh)
+    // Story 2.4: files unchanged since the previous poll, for live change cards' snapshots.
+    if (stable.length) this.emit('stable', stable)
     await this.refreshDiffs(root, prefix)
   }
 
