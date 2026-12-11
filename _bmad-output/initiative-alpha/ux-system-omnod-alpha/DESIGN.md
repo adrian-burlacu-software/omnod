@@ -147,7 +147,7 @@ Small corners: `{rounded.sm}` for buttons and chips, `{rounded.md}` for cards, s
 
 - **Header** — agent icon left, project name, live-change count, ☰ right; `{typography.label}`.
 - **Agent icon** — a small pixel creature of Omnod's own in `{colors.accent}`: it bobs while the agent works and sits still while the agent waits. One sprite for every agent in the alpha; E07 adds the yellow glow.
-- **Prompt bar** — a framed text field, the mic and an ↑ send icon in `{colors.accent}`; every part at least `{spacing.touch}` tall. The agent is chosen in the agent quick view, not here.
+- **Prompt bar** — a framed text field and an ↑ send icon (no mic: dictation is the keyboard's) in `{colors.accent}`; every part at least `{spacing.touch}` tall. The agent is chosen in the agent quick view, not here.
 - **Messages** — the user's in an `{colors.accent}` frame with `{colors.ink-strong}` text; the agent's in a `{colors.border-frame}` frame.
 - **Tool step** — one monospace line in `{colors.ink-secondary}`, such as `▸ edit header.css`.
 - **Permission or question card** — 2px `{colors.status-waiting}` frame, what the agent wants in plain words, then Allow and Deny side by side.

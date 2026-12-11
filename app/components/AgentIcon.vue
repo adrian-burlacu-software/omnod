@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// The pixel creature. Decorative: the header button around it carries the accessible name.
 import { computed } from 'vue'
 import { SPRITE, spritePixels } from '~/utils/sprite.js'
 
@@ -10,20 +11,15 @@ const word = computed(() => (props.waiting ? 'waiting' : props.working ? 'workin
 </script>
 
 <template>
-  <span
-    class="agent-icon"
-    :class="{ working: working && !waiting, waiting }"
-    role="img"
-    :aria-label="`Claude: ${word}`"
-  >
-    <svg :viewBox="`-1 -1 ${w + 2} ${h + 2}`" aria-hidden="true" shape-rendering="crispEdges">
+  <span class="agent-icon" :class="{ working: working && !waiting, waiting }" aria-hidden="true">
+    <svg :viewBox="`-1 -1 ${w + 2} ${h + 2}`" shape-rendering="crispEdges">
       <rect
         v-for="([x, y], i) in pixels" :key="i"
         :x="x" :y="y" width="1" height="1"
         :fill="waiting ? 'var(--ink-strong)' : 'currentColor'"
       />
     </svg>
-    <span class="state-word rm-only" aria-hidden="true">{{ word }}</span>
+    <span class="state-word rm-only">{{ word }}</span>
   </span>
 </template>
 

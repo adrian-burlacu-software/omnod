@@ -63,7 +63,7 @@ Thirteen shared components (header, pixel-creature agent icon, prompt bar, messa
 
 ## Interaction and accessibility
 
-Tap, edge swipes and ☰; Android back closes the top layer first; the mic uses the browser's speech recognition and falls back to the keyboard's mic; Reject acts at once with Undo; no notifications, vibration or sounds. WCAG 2.2 AA with full ARIA, runtime contrast checks, reduced motion and screen-reader announcements. See [Interaction rules](EXPERIENCE.md#interaction-rules), [Tone of voice](EXPERIENCE.md#tone-of-voice) and [Accessibility floor](EXPERIENCE.md#accessibility-floor).
+Tap, edge swipes and ☰; Android back closes the top layer first; dictation is left to the keyboard (no mic button); Reject acts at once with Undo; no notifications, vibration or sounds. WCAG 2.2 AA with full ARIA, runtime contrast checks, reduced motion and screen-reader announcements. See [Interaction rules](EXPERIENCE.md#interaction-rules), [Tone of voice](EXPERIENCE.md#tone-of-voice) and [Accessibility floor](EXPERIENCE.md#accessibility-floor).
 
 ## Key system flows
 
@@ -78,5 +78,5 @@ Three flows with failure paths in [EXPERIENCE.md, Key flows](EXPERIENCE.md#key-f
 ## Open questions
 
 - **The agent notices hand edits (the user's idea).** When the user edits by hand, Omnod could tell the agent, so it knows about the edit and can say it is waiting for the user. It changes what Omnod sends the agent, so it is a product call: owner the user with the product manager; revisit when Read the code (E03) is refined.
-- **Brave and speech recognition.** If the user's browser is Brave, check at story 2 whether its speech recognition works; otherwise the keyboard-mic fallback applies.
+- ~~Brave and speech recognition~~ — settled 2026-12-11: no in-app mic; the keyboard dictates.
 

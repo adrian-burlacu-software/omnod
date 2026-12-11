@@ -35,6 +35,8 @@ export function refreshAgent(force = false): Promise<AgentState> {
   return probing
 }
 
+export function currentProjectPath(): string | null { return current }
+
 export function currentSession(): ClaudeSession | null {
   return current ? sessions.get(current) ?? null : null
 }
@@ -45,7 +47,7 @@ export function helloMessage() {
     t: 'hello',
     agent,
     project: current ? { name: basename(current) || current, path: current } : null,
-    ...(s ? s.snapshot() : { items: [], cards: [], busy: false, ended: false }),
+    ...(s ? s.snapshot() : { items: [], cards: [], busy: false, ended: false, info: null }),
   }
 }
 

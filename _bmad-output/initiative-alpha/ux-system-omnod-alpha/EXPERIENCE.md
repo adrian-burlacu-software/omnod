@@ -18,13 +18,16 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | **Changes sheet** (right) | Git changes | Tap a change card; swipe in from the right edge; ☰ Changes | Every change since the last review as a live diff, with Accept and Reject; the only place to accept or reject |
 | **Files sheet** (left) | Project structure | Swipe in from the left edge; ☰ Files | The project tree; changed files carry a live dot |
 | **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet; ☰ an open file | One file at full width, with tabs for every open file and a ‹ back button |
-| **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state, mode, model, "allow all" switch and stop |
+| **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state in words, mode, model, "allow all" switch and Stop. Four modes are offered: auto (the start mode), ask, accept edits, plan; never bypass or don't-ask (the user, 2026-12-11). The model list is the agent's own |
 | **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes, any open file, Projects or Settings, so the user never flicks through sheets to get somewhere |
 | **Settings** (full screen, over chat) | — | ☰ Settings | Device settings such as "Keep screen on" (held only while Omnod is visible) |
 
 **Persistent chrome:**
 - **Header:** the agent icon (moves while working, still when waiting) at left, the project name, a live-change count, and ☰ at right.
-- **Prompt bar** at the bottom of Chat: the text box (keyboard or dictation), the mic and an ↑ send button. No agent label: the user asked to save the room (2026-12-11); the placeholder names the agent, and choosing an agent lives in the agent quick view.
+- **Prompt bar** at the bottom of Chat: the text box (keyboard, or the keyboard's own dictation) and an ↑ send button. No mic button: the user left dictation to the keyboard (2026-12-11). No agent label: the user asked to save the room (2026-12-11); the placeholder names the agent, and choosing an agent lives in the agent quick view.
+  - **Send becomes Stop:** while Claude works, the ↑ send button turns into ■ Stop (accessible name "Stop"); the agent quick view keeps its own Stop (the user, 2026-12-11).
+  - **`@` attaches:** typing `@` in the box lists the project's files, git-changed files first; picking one adds a chip above the box. No 📎 button. In the stream the user's message shows `📎 name` chips, never the file's content (the user, 2026-12-11).
+  - **`/` suggests commands:** text starting with `/` lists the agent's own commands above the bar; the command goes to the agent unchanged.
 
 **Change cards in the stream:**
 - A change card shows only the file name, the lines added and removed (`+4 −1`), and a live dot while the file is changing. It never shows the diff itself.
@@ -60,7 +63,8 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 
 - **Touch:** tap, edge swipe for sheets, ☰ for direct jumps; every target at least 44px.
 - **Android back** closes the topmost layer first (menu or pop-over, then sheet, then file view) and leaves Omnod only from Chat.
-- **Mic:** uses the browser's speech recognition when available (one tap; the browser may send audio to its speech service, Google's in Chrome). Where the browser lacks it (Brave has historically disabled it), the mic focuses the prompt so the keyboard's own mic can be used.
+- **Chat zoom:** pinching the chat scales only its text (80% to 200%, kept on the device); the header, prompt bar and pop-over never zoom and the page itself does not zoom. Settings has a "Chat text size" row with A−, A+ and Reset for one-finger use (the user, 2026-12-11).
+- **Dictation:** left to the phone's keyboard; Omnod has no mic button and no speech recognition of its own (the user's call, 2026-12-11).
 - **Reject:** acts at once and shows **Undo** for a few seconds; Undo puts the change back exactly. Accept acts at once without Undo.
 - **Never:** notifications, vibration, sounds, or pop-ups that interrupt the user.
 

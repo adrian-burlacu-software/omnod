@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
-const props = defineProps<{ id: string, tool: string, summary: string, disabled?: boolean }>()
+const props = defineProps<{ id: string, tool: string, summary: string, plan?: string, disabled?: boolean }>()
 const emit = defineEmits<{ allow: [id: string], deny: [id: string] }>()
 const sent = ref(false)
 const tap = (allow: boolean) => {
@@ -13,8 +13,12 @@ const tap = (allow: boolean) => {
 </script>
 
 <template>
-  <section class="card" role="group" :aria-label="`Permission: ${tool}`">
-    <p class="what">
+  <section class="card" role="group" :aria-label="plan !== undefined ? 'Plan from Claude' : `Permission: ${tool}`">
+    <template v-if="plan !== undefined">
+      <p class="what">Claude has a plan and wants to start.</p>
+      <p v-if="plan" class="detail">{{ plan }}</p>
+    </template>
+    <p v-else class="what">
       Claude wants to use <strong>{{ tool }}</strong><template v-if="summary">: <code>{{ summary }}</code></template>
     </p>
     <div class="row">

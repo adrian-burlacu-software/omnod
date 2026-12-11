@@ -9,8 +9,19 @@ const s = omnod.state
 
 const overlay = ref<null | 'projects' | 'settings'>(null)
 useKeepAwake()
+useAppHeight()
+useChatScale()
 useFullscreen()
-const menuOpen = ref(false)
+// At most one of the menu and the agent pop-over is open; opening one closes the other.
+const layer = ref<null | 'menu' | 'agent'>(null)
+const menuOpen = computed({
+  get: () => layer.value === 'menu',
+  set: (o: boolean) => { if (o) layer.value = 'menu'; else if (layer.value === 'menu') layer.value = null },
+})
+const agentOpen = computed({
+  get: () => layer.value === 'agent',
+  set: (o: boolean) => { if (o) layer.value = 'agent'; else if (layer.value === 'agent') layer.value = null },
+})
 const view = computed<View>(() => overlay.value ?? (s.project ? 'chat' : 'projects'))
 const waiting = computed(() => s.cards.length > 0)
 const working = computed(() => s.busy && !waiting.value)
@@ -51,12 +62,13 @@ watch(() => s.project?.path, (p, old) => {
 })
 
 // Android back closes the topmost layer first.
-watch(menuOpen, (o) => {
-  if (o) history.pushState({ omnod: 'menu' }, '')
-  else if (history.state?.omnod === 'menu') history.back()
+watch(layer, (now, was) => {
+  if (now && !was) history.pushState({ omnod: now }, '')
+  else if (now && was) history.replaceState({ omnod: now }, '')
+  else if (!now && was && history.state?.omnod === was) history.back()
 })
 function onPop() {
-  if (menuOpen.value) { menuOpen.value = false; return }
+  if (layer.value) { layer.value = null; return }
   if (overlay.value && history.state?.omnod !== overlay.value) overlay.value = null
 }
 
@@ -81,11 +93,9 @@ watch(() => s.themeTick, () => {
 })
 
 function closeMenuOnOutside(e: PointerEvent) {
-  if (!menuOpen.value) return
   const t = e.target as HTMLElement
-  if (!t.closest('.menu') && !t.closest('[aria-controls="app-menu"]')) {
-    menuOpen.value = false
-  }
+  if (menuOpen.value && !t.closest('.menu') && !t.closest('[aria-controls="app-menu"]')) menuOpen.value = false
+  if (agentOpen.value && !t.closest('.agent-pop') && !t.closest('[aria-controls="agent-pop"]')) agentOpen.value = false
 }
 
 onMounted(() => {
@@ -113,11 +123,27 @@ function onGo(v: View) {
     <ConnectionBar v-if="!s.connected && s.everConnected" />
     <AppHeader
       v-model:menu-open="menuOpen"
+      v-model:agent-open="agentOpen"
       :project="s.project?.name ?? null"
       :working="working"
       :waiting="waiting"
       :view="view"
       @go="onGo"
+    />
+    <AgentPopover
+      v-if="agentOpen"
+      :info="s.info"
+      :working="working"
+      :waiting="waiting"
+      :busy="s.busy"
+      :ended="s.ended"
+      :connected="s.connected"
+      :notice="s.notice"
+      @mode="m => { omnod.clearNotice(); omnod.setMode(m) }"
+      @model="m => { omnod.clearNotice(); omnod.setModel(m) }"
+      @allow-all="on => omnod.setAllowAll(on)"
+      @stop="omnod.stop()"
+      @close="agentOpen = false"
     />
     <ProjectPicker
       v-if="view === 'projects'"
@@ -147,7 +173,16 @@ function onGo(v: View) {
         <button class="btn" :disabled="!s.connected" @click="omnod.recheck()">Check again</button>
       </p>
       <p v-if="s.notice" class="notice inline-notice" role="alert">{{ s.notice }}</p>
-      <PromptBar :disabled="promptDisabled" :placeholder="placeholder" @send="t => { omnod.clearNotice(); omnod.prompt(t) }" />
+      <PromptBar
+        :disabled="promptDisabled"
+        :placeholder="placeholder"
+        :busy="s.busy"
+        :commands="s.info?.commands ?? []"
+        :project="s.project?.path ?? null"
+        :restore="s.restore"
+        @send="(t, files) => { omnod.clearNotice(); omnod.prompt(t, files) }"
+        @stop="omnod.stop()"
+      />
     </template>
     <div class="sr-only" aria-live="polite" role="status">{{ s.announce }}</div>
   </div>

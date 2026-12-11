@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useChatScale } from '~/composables/useChatScale'
+import { CHAT_SCALE_MAX, CHAT_SCALE_MIN, scalePercent } from '~/utils/chatScale'
 
 const awake = useKeepAwake()
 const full = useFullscreen()
 const app = useInstall()
+const zoom = useChatScale()
 const showHow = ref(false)
 
 // What this browser reports about installing, so a missing offer can be explained.
@@ -39,6 +42,19 @@ async function addToHome() {
 <template>
   <section class="picker settings" aria-labelledby="settings-title">
     <h1 id="settings-title">Settings</h1>
+    <div class="setting" role="group" aria-labelledby="chat-size-label">
+      <span>
+        <span id="chat-size-label">Chat text size</span>
+        <span class="desc">
+          <output aria-live="polite">{{ scalePercent(zoom.state.scale) }}</output>. Or pinch the chat with two fingers.
+        </span>
+      </span>
+      <span class="size-btns">
+        <button class="btn" aria-label="Smaller chat text" :disabled="zoom.state.scale <= CHAT_SCALE_MIN" @click="zoom.smaller()">A−</button>
+        <button class="btn" aria-label="Larger chat text" :disabled="zoom.state.scale >= CHAT_SCALE_MAX" @click="zoom.bigger()">A+</button>
+        <button class="btn" aria-label="Reset chat text size" :disabled="zoom.state.scale === 1" @click="zoom.reset()">Reset</button>
+      </span>
+    </div>
     <label class="setting">
       <span>
         Full screen
@@ -104,6 +120,9 @@ async function addToHome() {
 .checks { color: var(--ink-secondary); font: 0.8125rem/1.5 var(--font-mono); }
 .checks summary { min-height: var(--touch); display: flex; align-items: center; color: var(--ink-primary); }
 .checks ul { margin: 0; padding-left: var(--s3); list-style: none; }
+.size-btns { display: flex; gap: var(--s1); flex: none; }
+.size-btns .btn { flex: none; min-width: var(--touch); padding: 0 var(--s2); }
+.setting:has(.size-btns) { flex-wrap: wrap; }
 .add { flex: none; padding: 0 var(--s4); }
 input[type="checkbox"] { width: 28px; height: 28px; accent-color: var(--accent); flex: none; }
 </style>

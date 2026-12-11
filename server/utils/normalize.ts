@@ -4,13 +4,20 @@ import { looksSignedOut } from './claude'
 export interface QuestionOption { label: string, description?: string }
 export interface Question { question: string, header?: string, options: QuestionOption[], multiSelect?: boolean }
 
+export interface AgentCommand { name: string, description: string, argumentHint: string }
+export interface AgentModel { value: string, displayName: string, description: string }
+
 export type UiEvent =
-  | { type: 'init', sessionId?: string, model?: string }
+  | { type: 'init', sessionId?: string, model?: string, mode?: string }
+  | { type: 'mode', mode: string }
+  | { type: 'init_info', commands: AgentCommand[], models: AgentModel[], mode?: string }
+  | { type: 'control_result', requestId: string, ok: boolean, error?: string, value?: string }
+  | { type: 'cancel', requestId: string }
   | { type: 'text_start' }
   | { type: 'delta', text: string }
   | { type: 'text', text: string }
   | { type: 'tool', id: string, name: string, step: string }
-  | { type: 'permission', requestId: string, tool: string, summary: string, input: Record<string, unknown> }
+  | { type: 'permission', requestId: string, tool: string, toolName: string, summary: string, input: Record<string, unknown> }
   | { type: 'question', requestId: string, questions: Question[], input: Record<string, unknown> }
   | { type: 'unsupported_request', requestId: string }
   | { type: 'result', outcome: 'ok' | 'stopped' | 'error', message?: string }
@@ -18,6 +25,7 @@ export type UiEvent =
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p
+const clip = (v: unknown, max: number) => str(v).slice(0, max)
 const firstLine = (s: string, max = 80) => {
   const l = (s.split('\n')[0] ?? '').trim()
   return l.length > max ? l.slice(0, max - 1) + '…' : l
@@ -56,7 +64,22 @@ export function normalize(msg: unknown): UiEvent[] {
 
   switch (m.type) {
     case 'system':
-      return m.subtype === 'init' ? [{ type: 'init', sessionId: m.session_id, model: m.model }] : []
+      if (m.subtype === 'init') {
+        const ev: UiEvent = { type: 'init', sessionId: str(m.session_id) || undefined, model: str(m.model) || undefined }
+        if (str(m.permissionMode)) ev.mode = clip(m.permissionMode, 40)
+        return [ev]
+      }
+      // A status line carries the mode the CLI is now in (after set_permission_mode, or its own change).
+      if (m.subtype === 'status' && str(m.permissionMode)) return [{ type: 'mode', mode: clip(m.permissionMode, 40) }]
+      return []
+
+    case 'control_response':
+      return controlResponse(m.response)
+
+    case 'control_cancel_request': {
+      const requestId = str(m.request_id)
+      return requestId ? [{ type: 'cancel', requestId }] : []
+    }
 
     case 'stream_event': {
       const e = m.event || {}
@@ -103,7 +126,7 @@ export function normalize(msg: unknown): UiEvent[] {
       }
       const tool = str(r.display_name) || str(r.tool_name) || 'a tool'
       const summary = toolDetail(str(r.tool_name), input) || firstLine(str(r.description))
-      return [{ type: 'permission', requestId, tool, summary, input }]
+      return [{ type: 'permission', requestId, tool, toolName: str(r.tool_name), summary, input }]
     }
 
     case 'result': {
@@ -119,6 +142,38 @@ export function normalize(msg: unknown): UiEvent[] {
     default:
       return []
   }
+}
+
+/**
+ * INV-6: from the initialize response keep only `commands`, `models` and `current_permission_mode`,
+ * each reduced to the fields Omnod shows. `account` and everything else is never read further.
+ */
+function controlResponse(r: unknown): UiEvent[] {
+  if (!r || typeof r !== 'object') return []
+  const res = r as Record<string, any>
+  const requestId = str(res.request_id)
+  if (!requestId) return []
+  const ok = res.subtype === 'success'
+  const body = (res.response && typeof res.response === 'object' ? res.response : {}) as Record<string, any>
+  if (requestId === 'init' && ok) {
+    const commands: AgentCommand[] = (Array.isArray(body.commands) ? body.commands : [])
+      .filter((c: any) => c && typeof c.name === 'string' && c.name)
+      .slice(0, 500)
+      .map((c: any) => ({ name: clip(c.name, 100), description: clip(c.description, 300), argumentHint: clip(c.argumentHint, 100) }))
+    const models: AgentModel[] = (Array.isArray(body.models) ? body.models : [])
+      .filter((x: any) => x && typeof x.value === 'string' && x.value)
+      .slice(0, 100)
+      .map((x: any) => ({ value: clip(x.value, 100), displayName: clip(x.displayName, 100) || clip(x.value, 100), description: clip(x.description, 300) }))
+    const ev: UiEvent = { type: 'init_info', commands, models }
+    if (str(body.current_permission_mode)) ev.mode = clip(body.current_permission_mode, 40)
+    return [ev]
+  }
+  const out: UiEvent = { type: 'control_result', requestId, ok }
+  if (!ok) out.error = clip(res.error, 300) || 'The agent refused this.'
+  // set_permission_mode answers {mode}, set_model answers {model} (the resolved model id).
+  const value = str(body.mode) || str(body.model)
+  if (ok && value) out.value = value.slice(0, 100)
+  return [out]
 }
 
 /** Parses one stdout line; malformed lines give null and are skipped. */

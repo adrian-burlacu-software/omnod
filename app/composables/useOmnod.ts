@@ -6,7 +6,7 @@ export type AgentState = 'ready' | 'signed-out' | 'not-found' | 'unknown' | 'che
 export interface QuestionOption { label: string, description?: string }
 export interface Question { question: string, header?: string, options: QuestionOption[], multiSelect?: boolean }
 export type Item =
-  | { k: 'user', id: number, text: string }
+  | { k: 'user', id: number, text: string, files?: string[] }
   | { k: 'agent', id: number, text: string }
   | { k: 'step', id: number, text: string }
   | { k: 'note', id: number, text: string, tone?: 'error' }
@@ -14,8 +14,19 @@ export type Item =
   | { k: 'error', id: number, title: string, detail: string }
   | { k: 'ended', id: number }
 export type Card =
-  | { id: string, kind: 'permission', tool: string, summary: string }
+  | { id: string, kind: 'permission', tool: string, summary: string, plan?: string }
   | { id: string, kind: 'question', questions: Question[] }
+
+export interface AgentCommand { name: string, description: string, argumentHint: string }
+export interface AgentModel { value: string, displayName: string, description: string }
+export interface SessionInfo {
+  mode: string
+  model: string | null
+  activeModel: string | null
+  allowAll: boolean
+  commands: AgentCommand[]
+  models: AgentModel[]
+}
 
 interface State {
   connected: boolean
@@ -29,7 +40,11 @@ interface State {
   cards: Card[]
   busy: boolean
   ended: boolean
+  /** mode, model, allow all, commands and models of the current session */
+  info: SessionInfo | null
   notice: string
+  /** a refused prompt to put back in the box; `n` changes each time */
+  restore: { n: number, text: string, files: string[] } | null
   announce: string
   themeTick: number
 }
@@ -44,7 +59,9 @@ const state = reactive<State>({
   cards: [],
   busy: false,
   ended: false,
+  info: null,
   notice: '',
+  restore: null,
   announce: '',
   themeTick: 0,
 })
@@ -54,6 +71,8 @@ let retry = 0
 let retryTimer: ReturnType<typeof setTimeout> | null = null
 let started = false
 const byId = new Map<number, Item>()
+/** The last prompt sent, kept until the server takes or refuses it. */
+let lastPrompt: { text: string, files: string[] } | null = null
 
 function say(text: string) {
   // Re-set so the same words are announced again.
@@ -72,6 +91,7 @@ function setItems(list: Item[]) {
 }
 
 function cardWords(c: Card) {
+  if (c.kind === 'permission' && c.plan !== undefined) return 'Claude has a plan and wants to start'
   return c.kind === 'permission' ? `Claude wants to use ${c.tool}${c.summary ? ': ' + c.summary : ''}` : 'Claude has a question'
 }
 
@@ -87,6 +107,7 @@ function onMessage(raw: string) {
       state.cards = m.cards || []
       state.busy = !!m.busy
       state.ended = !!m.ended
+      state.info = m.info ?? null
       if (state.cards[0]) say('waiting for you. ' + cardWords(state.cards[0]))
       break
     case 'agent':
@@ -122,7 +143,18 @@ function onMessage(raw: string) {
     case 'ended':
       state.ended = !!m.ended
       break
+    case 'info':
+      state.info = m.info
+      break
+    case 'note':
+      state.notice = m.text
+      say(m.text)
+      break
     case 'error':
+      if (m.refused === 'prompt' && lastPrompt) {
+        state.restore = { n: (state.restore?.n ?? 0) + 1, ...lastPrompt }
+        lastPrompt = null
+      }
       state.notice = m.message
       say(m.message)
       break
@@ -183,7 +215,14 @@ export function useOmnod() {
   return {
     state: readonly(state) as Readonly<State>,
     send,
-    prompt: (text: string) => send({ t: 'prompt', text }),
+    prompt: (text: string, attachments: string[] = []) => {
+      lastPrompt = { text, files: [...attachments] }
+      return send(attachments.length ? { t: 'prompt', text, attachments } : { t: 'prompt', text })
+    },
+    setMode: (mode: string) => send({ t: 'mode', mode }),
+    setModel: (model: string) => send({ t: 'model', model }),
+    setAllowAll: (on: boolean) => send({ t: 'allow_all', on }),
+    stop: () => send({ t: 'stop' }),
     open: (path: string) => send({ t: 'open', path }),
     allow: (id: string) => send({ t: 'allow', id }),
     deny: (id: string) => send({ t: 'deny', id }),

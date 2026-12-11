@@ -19,13 +19,14 @@ risk: medium
 
 ## Description
 
-On story 1's base, the user steers a running session from the phone with allow all, dictation, project file attachments, modes, the model chooser, stop and slash commands, and sees whether the agent is working or waiting.
+On story 1's base, the user steers a running session from the phone with allow all, project file attachments, modes, the model chooser, stop and slash commands, and sees whether the agent is working or waiting.
 
 ## Requirements
 
 - **E01-REQ-08 — Allow all:** WHILE "allow all" is on for a session, Omnod shall allow that session's permission requests without asking the user.
 - **E01-REQ-08 — Off by default:** WHEN a session starts, Omnod shall have "allow all" off.
-- **E01-REQ-09 — Type or dictate:** The prompt box shall accept text from the phone's keyboard and from Android dictation.
+- **E01-REQ-09 — Type or dictate:** The prompt box shall accept text from the phone's keyboard and from the keyboard's own dictation.
+- **E01-REQ-09 — No in-app mic:** The prompt bar shall not show a mic button.
 - **E01-REQ-10 — Attach project files:** WHEN the user attaches a project file to a prompt, Omnod shall send that file with the prompt.
 - **E01-REQ-10 — Inside the project:** The attachment chooser shall list only files inside the open project.
 - **E01-REQ-11 — Auto by default:** WHEN a session starts, Omnod shall put the agent in auto mode.
@@ -67,3 +68,4 @@ Verify: On the phone, dictate a prompt with a file attached, switch the mode and
 ## Notes
 
 - Decision: 2026-12-11 — the agents quickview is a pop-over from the header's agent icon (UX system, Information architecture).
+- Decision: 2026-12-11 — the user dropped the in-app mic: Android keyboards already dictate, and the prompt bar needs every bit of width. E01-REQ-09 is met by the keyboard's dictation; no speech recognition in Omnod.

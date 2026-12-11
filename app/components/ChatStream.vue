@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useChatScale } from '~/composables/useChatScale'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Card, Item } from '~/composables/useOmnod'
 
@@ -30,10 +31,54 @@ onMounted(() => {
 onBeforeUnmount(() => ro?.disconnect())
 
 const lastId = () => props.items.at(-1)?.id ?? -1
+
+// Pinch to zoom the chat text only (the page itself does not zoom). One finger still scrolls.
+const zoom = useChatScale()
+const touches = new Map<number, { x: number, y: number }>()
+let pinch: { dist: number, scale: number } | null = null
+const spread = () => {
+  const [a, b] = [...touches.values()]
+  return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
+}
+const centre = () => {
+  const [a, b] = [...touches.values()]
+  return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null
+}
+function onDown(e: PointerEvent) {
+  if (e.pointerType !== 'touch') return
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (touches.size === 2) {
+    const d = spread()
+    pinch = d > 0 ? { dist: d, scale: zoom.state.scale } : null
+  }
+}
+function onMove(e: PointerEvent) {
+  if (!touches.has(e.pointerId)) return
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (!pinch || touches.size !== 2) return
+  const c = centre()
+  const el = scroller.value
+  // Keep the reader's place: the entry under the pinch centre stays where it is on screen.
+  const anchor = c && el && !pinned
+    ? (document.elementFromPoint(c.x, c.y)?.closest('.stream-inner > *') as HTMLElement | null)
+    : null
+  const before = anchor?.getBoundingClientRect().top
+  zoom.set(pinch.scale * (spread() / pinch.dist), false)
+  if (anchor && el && before !== undefined) el.scrollTop += anchor.getBoundingClientRect().top - before
+}
+function onUp(e: PointerEvent) {
+  if (!touches.delete(e.pointerId)) return
+  if (pinch && touches.size < 2) {
+    pinch = null
+    zoom.set(zoom.state.scale) // saved once the pinch ends
+  }
+}
 </script>
 
 <template>
-  <main ref="scroller" class="stream" aria-label="Conversation" @scroll.passive="onScroll">
+  <main ref="scroller" class="stream" aria-label="Conversation" @scroll.passive="onScroll"
+    @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp"
+  >
     <div ref="inner" class="stream-inner">
       <p v-if="empty && !items.length && !cards.length" class="empty">{{ empty }}</p>
       <ChatItem
@@ -43,7 +88,7 @@ const lastId = () => props.items.at(-1)?.id ?? -1
       />
       <template v-for="c in cards" :key="`${c.id}:${epoch}`">
         <PermissionCard
-          v-if="c.kind === 'permission'" :id="c.id" :tool="c.tool" :summary="c.summary" :disabled="!connected"
+          v-if="c.kind === 'permission'" :id="c.id" :tool="c.tool" :summary="c.summary" :plan="c.plan" :disabled="!connected"
           @allow="id => emit('allow', id)" @deny="id => emit('deny', id)"
         />
         <QuestionCard v-else :id="c.id" :questions="c.questions" :disabled="!connected" @answer="(id, a) => emit('answer', id, a)" />

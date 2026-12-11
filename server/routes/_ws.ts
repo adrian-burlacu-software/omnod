@@ -1,4 +1,6 @@
 // The one WebSocket to the phone. The server is the source of truth; the page only renders.
+const queues = new Map<string, Promise<void>>()
+
 export default defineWebSocketHandler({
   upgrade(request) {
     // INV-8: a web page on another origin (or a rebinding hostname) may not drive the agent.
@@ -20,50 +22,13 @@ export default defineWebSocketHandler({
   },
 
   message(peer, message) {
-    let m: any
-    try {
-      m = JSON.parse(message.text())
-    } catch {
-      return
-    }
-    if (!m || typeof m !== 'object' || typeof m.t !== 'string') return
-    const fail = (text: string) => hub.send(peer, { t: 'error', message: text })
-    const s = currentSession()
-
-    switch (m.t) {
-      case 'open': {
-        const err = openProject(m.path)
-        if (err) fail(err)
-        break
-      }
-      case 'prompt': {
-        const state = agentState()
-        if (state === 'not-found') return fail('Claude Code was not found.')
-        if (state === 'signed-out') return fail('Sign in with Claude Code itself.')
-        if (!s) return fail('Pick a project first.')
-        if (typeof m.text !== 'string' || !m.text.trim()) return
-        if (m.text.length > 100_000) return fail('That message is too long.')
-        if (!s.alive) return fail('The session has ended. Tap Start again.')
-        if (!s.prompt(m.text)) fail('The message could not be sent.')
-        break
-      }
-      case 'allow':
-      case 'deny':
-        if (s && typeof m.id === 'string') s.answerPermission(m.id, m.t === 'allow')
-        break
-      case 'answer':
-        if (s && typeof m.id === 'string' && m.answers && typeof m.answers === 'object')
-          s.answerQuestion(m.id, m.answers)
-        break
-      case 'restart': {
-        const err = restartSession()
-        if (err) fail(err)
-        break
-      }
-      case 'recheck':
-        refreshAgent(true).then(() => hub.send(peer, helloMessage()))
-        break
-    }
+    // Each peer's messages are handled one at a time, in the order sent: a prompt waiting on its
+    // attachments is never overtaken by the next one.
+    const text = message.text()
+    const prev = queues.get(peer.id) ?? Promise.resolve()
+    const next = prev.then(() => handle(peer, text)).catch(() => { /* one bad message never blocks the next */ })
+    queues.set(peer.id, next)
+    next.then(() => { if (queues.get(peer.id) === next) queues.delete(peer.id) })
   },
 
   close(peer) {
@@ -74,3 +39,72 @@ export default defineWebSocketHandler({
     hub.remove(peer.id)
   },
 })
+
+async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
+  let m: any
+  try {
+    m = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (!m || typeof m !== 'object' || typeof m.t !== 'string') return
+  const fail = (text: string) => hub.send(peer, { t: 'error', message: text })
+  // A refused prompt is tagged so the phone can put the text and chips back.
+  const refuse = (text: string) => hub.send(peer, { t: 'error', message: text, refused: 'prompt' })
+  const s = currentSession()
+
+  switch (m.t) {
+    case 'open': {
+      const err = openProject(m.path)
+      if (err) fail(err)
+      break
+    }
+    case 'prompt': {
+      const state = agentState()
+      if (state === 'not-found') return refuse('Claude Code was not found.')
+      if (state === 'signed-out') return refuse('Sign in with Claude Code itself.')
+      if (!s) return refuse('Pick a project first.')
+      if (typeof m.text !== 'string' || !m.text.trim()) return
+      if (m.text.length > 100_000) return refuse('That message is too long.')
+      if (!s.alive) return refuse('The session has ended. Tap Start again.')
+      // E01-REQ-10: only files inside the open project, read and checked here.
+      const att = await readAttachments(s.cwd, m.attachments)
+      if (!att.ok) return refuse(att.error)
+      // The project may have switched, or the session ended, while the files were read.
+      if (currentSession() !== s) return refuse('The project changed before the message was sent.')
+      if (!s.alive) return refuse('The session has ended. Tap Start again.')
+      if (!s.prompt(m.text, att.files)) refuse('The message could not be sent.')
+      break
+    }
+    case 'mode':
+      if (!s?.alive) return fail('There is no running session.')
+      if (!s.setMode(m.mode)) fail('That mode is not offered.')
+      break
+    case 'model':
+      if (!s?.alive) return fail('There is no running session.')
+      if (!s.setModel(m.model)) fail('That model is not offered.')
+      break
+    case 'allow_all':
+      if (s && typeof m.on === 'boolean') s.setAllowAll(m.on)
+      break
+    case 'stop':
+      if (s) s.interrupt()
+      break
+    case 'allow':
+    case 'deny':
+      if (s && typeof m.id === 'string') s.answerPermission(m.id, m.t === 'allow')
+      break
+    case 'answer':
+      if (s && typeof m.id === 'string' && m.answers && typeof m.answers === 'object')
+        s.answerQuestion(m.id, m.answers)
+      break
+    case 'restart': {
+      const err = restartSession()
+      if (err) fail(err)
+      break
+    }
+    case 'recheck':
+      refreshAgent(true).then(() => hub.send(peer, helloMessage()))
+      break
+  }
+}

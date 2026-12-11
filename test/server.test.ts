@@ -1,7 +1,7 @@
 // End to end against the production build: launcher, loopback guard, WebSocket, reconnect replay.
 // Skipped when there is no build (`npm run build` first).
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -23,11 +23,16 @@ function client(origin?: string) {
     ws.addEventListener('open', () => res())
     ws.addEventListener('error', () => rej(new Error('ws error')))
   })
+  // Each wait only looks past the message the previous wait matched, so an old delta or
+  // busy:false from an earlier turn can never satisfy a later step.
+  let from = 0
   const waitFor = async (pred: (m: Msg) => boolean, ms = 8000) => {
     const end = Date.now() + ms
+    if (from > got.length) from = 0 // the test emptied `got`
     for (;;) {
-      const m = got.find(pred)
-      if (m) return m
+      const i = got.findIndex((m, k) => k >= from && pred(m))
+      const m = i === -1 ? undefined : got[i]
+      if (m) { from = i + 1; return m }
       if (Date.now() > end) throw new Error('timed out; got ' + JSON.stringify(got.map(g => g.t)))
       await new Promise(r => setTimeout(r, 20))
     }
@@ -120,6 +125,64 @@ describe.runIf(BUILT)('built server', () => {
     await b.waitFor(m => m.t === 'busy' && m.busy === false)
     expect(readFileSync(join(projects, 'demo', 'hello.txt'), 'utf8')).toBe('hi')
     b.ws.close()
+  })
+
+  it('steers: info in hello, mode, model, allow all, stop, attachments, path escape (story 1.2)', async () => {
+    const demo = join(projects, 'demo')
+    mkdirSync(join(demo, 'src'), { recursive: true })
+    writeFileSync(join(demo, 'src', 'app.vue'), '<template>hi</template>')
+    const c = client()
+    await c.opened
+    let hello = await c.waitFor(m => m.t === 'hello')
+    if (!hello.info?.models?.length) {
+      // the session's initialize answer may land just after this hello
+      await c.waitFor(m => m.t === 'info' && m.info.models.length > 0)
+      c.got.length = 0
+      c.send({ t: 'recheck' })
+      hello = await c.waitFor(m => m.t === 'hello')
+    }
+    expect(hello.info).toMatchObject({ mode: 'auto', allowAll: false })
+    expect(JSON.stringify(hello)).not.toMatch(/secret|org-uuid/)
+
+    const files = await (await fetch(BASE + '/api/files')).json()
+    expect(files.files).toContain('src/app.vue')
+
+    c.send({ t: 'mode', mode: 'bypassPermissions' })
+    expect((await c.waitFor(m => m.t === 'error')).message).toBe('That mode is not offered.')
+    c.send({ t: 'mode', mode: 'plan' })
+    await c.waitFor(m => m.t === 'info' && m.info.mode === 'plan')
+    c.send({ t: 'mode', mode: 'auto' })
+    await c.waitFor(m => m.t === 'info' && m.info.mode === 'auto')
+    c.send({ t: 'model', model: 'haiku' })
+    await c.waitFor(m => m.t === 'info' && m.info.model === 'haiku')
+
+    c.got.length = 0
+    c.send({ t: 'prompt', text: 'read it', attachments: ['../../etc/passwd'] })
+    const refused = await c.waitFor(m => m.t === 'error')
+    expect(refused.message).toMatch(/outside the project/)
+    expect(refused.refused).toBe('prompt')
+    expect(c.got.some(m => m.t === 'item')).toBe(false)
+
+    c.send({ t: 'prompt', text: 'what is this', attachments: ['src/app.vue'] })
+    const user = await c.waitFor(m => m.t === 'item' && m.item.k === 'user')
+    expect(user.item.files).toEqual(['src/app.vue'])
+    await c.waitFor(m => m.t === 'busy' && m.busy === false)
+
+    c.send({ t: 'allow_all', on: true })
+    await c.waitFor(m => m.t === 'info' && m.info.allowAll === true)
+    c.got.length = 0
+    c.send({ t: 'prompt', text: 'write hello2.txt' })
+    await c.waitFor(m => m.t === 'item' && m.item.k === 'step' && m.item.text === 'allowed: Write hello.txt')
+    await c.waitFor(m => m.t === 'busy' && m.busy === false)
+    expect(c.got.some(m => m.t === 'card')).toBe(false)
+    c.send({ t: 'allow_all', on: false })
+    await c.waitFor(m => m.t === 'info' && m.info.allowAll === false)
+
+    c.send({ t: 'prompt', text: 'long please' })
+    await c.waitFor(m => m.t === 'delta')
+    c.send({ t: 'stop' })
+    await c.waitFor(m => m.t === 'item' && m.item.k === 'stopped')
+    c.ws.close()
   })
 
   it('shows the error card on a crash and starts again in the same folder', async () => {
