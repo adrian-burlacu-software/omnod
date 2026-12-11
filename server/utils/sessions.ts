@@ -3,8 +3,15 @@ import { statSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { findClaude, probeAgent, type AgentState } from './claude'
-import { ClaudeSession, type Wire } from './session'
+import { ClaudeSession, isMode, newId, validModel, restoreItems, type Item, type Wire } from './session'
 import { hub } from './hub'
+import { loadAgentSettings, loadSessions, loadTranscript, markGone, recordSession, saveAgentSettings, saveTranscript, touch, type SessionEntry } from './store'
+
+/** The one agent of the alpha; settings are kept per agent. */
+const AGENT = 'claude'
+/** Shown in place of the conversation when `--resume` finds nothing (E01-REQ-18). */
+export const GONE_TEXT = "This session can't be resumed."
+const SAVE_DELAY = 1500
 
 const sessions = new Map<string, ClaudeSession>()
 let current: string | null = null
@@ -20,7 +27,7 @@ function setAgent(s: AgentState) {
   hub.broadcast({ t: 'agent', state: s })
   // Signed in or installed since: give the shown project the session it could not have before.
   if (s === 'ready' && (was === 'not-found' || was === 'signed-out') && current && !sessions.get(current)?.alive) {
-    if (spawnSession(current, sessions.get(current)?.items)) hub.broadcast(helloMessage())
+    if (spawnFor(current, sessions.get(current))) hub.broadcast(helloMessage())
   }
 }
 
@@ -41,6 +48,11 @@ export function currentSession(): ClaudeSession | null {
   return current ? sessions.get(current) ?? null : null
 }
 
+/** What the phone's session list shows for the current project, newest first. */
+export function sessionList(): SessionEntry[] {
+  return current ? loadSessions(current) : []
+}
+
 export function helloMessage() {
   const s = currentSession()
   return {
@@ -48,24 +60,132 @@ export function helloMessage() {
     agent,
     project: current ? { name: basename(current) || current, path: current } : null,
     ...(s ? s.snapshot() : { items: [], cards: [], busy: false, ended: false, info: null }),
+    sessions: sessionList(),
+    sessionId: s?.sessionId ?? null,
   }
 }
 
+function broadcastSessions() {
+  hub.broadcast({ t: 'sessions', sessions: sessionList(), sessionId: currentSession()?.sessionId ?? null })
+}
+
+const MAX_SAVED_TEXT = 200_000
+const capItem = (i: Item): Item => {
+  const o: any = { ...i }
+  for (const k of ['text', 'detail', 'title'] as const) if (typeof o[k] === 'string' && o[k].length > MAX_SAVED_TEXT) o[k] = o[k].slice(0, MAX_SAVED_TEXT)
+  return o
+}
+
+interface Saver { flush: () => void, later: () => void, dirty: () => void }
+const savers = new Map<ClaudeSession, Saver>()
+
+/**
+ * Saves the session's own items under its id: debounced while it streams, at once on turn end and
+ * exit, only once the session is in the list (no orphan files), and only when something changed.
+ */
+function saver(s: ClaudeSession): Saver {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let changed = true
+  const flush = () => {
+    if (timer) { clearTimeout(timer); timer = null }
+    if (!changed || !s.sessionId || s.gone || !recorded.has(s.sessionId)) return
+    if (saveTranscript(s.sessionId, s.ownItems().map(capItem))) changed = false
+  }
+  const later = () => { changed = true; if (!timer) timer = setTimeout(flush, SAVE_DELAY) }
+  return { flush, later, dirty: () => { changed = true } }
+}
+
+/** Session ids known to be in the list: resumed ones, and fresh ones once recorded. */
+const recorded = new Set<string>()
+
 function wire(s: ClaudeSession) {
+  const save = saver(s)
+  savers.set(s, save)
+  if (s.resumeId) recorded.add(s.resumeId)
   s.on('wire', (w: Wire) => {
     if (w.t === 'signed_out') { setAgent('signed-out'); return }
+    // A session the agent no longer has shows nothing of its own; a fresh one replaces it on exit.
+    if (s.gone) return
+    if (w.t === 'item' || w.t === 'delta' || w.t === 'patch') save.later()
     if (sessions.get(s.cwd) === s && current === s.cwd) hub.broadcast(w)
+  })
+  // A turn ended (a result after a prompt): the chat is saved and the session counts as active now.
+  s.on('turn_end', () => {
+    save.flush()
+    if (s.sessionId && recorded.has(s.sessionId)) touch(s.sessionId)
+  })
+  // E01-REQ-17: a session is recorded once its `system init` reports its id. A new id mid-run
+  // (/clear) is a new entry; the old one keeps the items up to the change.
+  s.on('session', (id: string, prev: { id: string, from: number, to: number } | null) => {
+    if (prev && recorded.has(prev.id)) saveTranscript(prev.id, s.items.slice(prev.from, prev.to).filter(i => i.k !== 'ended').map(capItem))
+    const now = Date.now()
+    if (recordSession(s.cwd, { id, started: now, lastActive: now, label: s.label() })) recorded.add(id)
+    save.dirty()
+    save.flush()
+    if (sessions.get(s.cwd) === s && current === s.cwd) broadcastSessions()
+  })
+  // Remember the user's confirmed model and mode for the next session (allow all never is: INV-2).
+  // The agent's `default` model is the absence of a choice: nothing saved, no `--model`.
+  s.on('remember', (kind: 'mode' | 'model', value: string) => {
+    // Plan is never remembered (the user, 2026-12-11): it stays a choice for the session in front of you.
+    if (kind === 'mode') { if (value !== 'plan') saveAgentSettings(AGENT, { mode: value }) }
+    else saveAgentSettings(AGENT, { model: value === 'default' || !validModel(value) ? undefined : value })
+  })
+  s.on('models', (values: string[]) => { saveAgentSettings(AGENT, { models: values }) })
+  s.on('drop_model', () => { saveAgentSettings(AGENT, { model: undefined }) })
+  s.on('exit', () => {
+    save.flush()
+    savers.delete(s)
+    if (!s.gone) return
+    if (s.resumeId) markGone(s.resumeId)
+    // The agent no longer has it: say so in place of the conversation and start a fresh session.
+    if (sessions.get(s.cwd) !== s) return
+    sessions.delete(s.cwd)
+    if (current === s.cwd && spawnSession(s.cwd, { transcript: [{ k: 'note', id: newId(), text: GONE_TEXT }] })) hub.broadcast(helloMessage())
   })
 }
 
-function spawnSession(cwd: string, transcript?: ClaudeSession['items']): ClaudeSession | null {
+/** The starting mode and model: the user's last confirmed picks, if still honoured. */
+function startSettings(): { mode: string, model: string | null } {
+  const saved = loadAgentSettings(AGENT)
+  const mode = isMode(saved.mode) && saved.mode !== 'plan' ? saved.mode : 'auto'
+  let model: string | null = saved.model ?? null
+  if (model && (!validModel(model) || model === 'default' || (saved.models && !saved.models.includes(model)))) {
+    saveAgentSettings(AGENT, { model: undefined })
+    model = null
+  }
+  return { mode, model }
+}
+
+function spawnSession(cwd: string, o: { transcript?: Item[], resumeId?: string } = {}): ClaudeSession | null {
   const bin = findClaude()
   if (!bin) { setAgent('not-found'); return null }
-  const s = new ClaudeSession({ cwd, bin, transcript })
+  const s = new ClaudeSession({ cwd, bin, transcript: o.transcript, resumeId: o.resumeId, ...startSettings() })
   wire(s)
   sessions.set(cwd, s)
   s.start()
   return s
+}
+
+/** Resumes a recorded session with its saved chat shown. */
+function spawnResumed(cwd: string, id: string) {
+  return spawnSession(cwd, { resumeId: id, transcript: restoreItems(loadTranscript(id)) })
+}
+
+/**
+ * Respawns after a session ended (Start again, reopening, a sign-in): a session that reported its
+ * id resumes with `--resume`, keeping its chat; one that never did starts fresh under the old chat.
+ */
+function respawn(cwd: string, old: ClaudeSession) {
+  if (old.sessionId && !old.gone) return spawnSession(cwd, { resumeId: old.sessionId, transcript: old.ownItems() })
+  return spawnSession(cwd, { transcript: old.items })
+}
+
+/** 2b: a project with no live session resumes its most recent resumable one, else starts fresh. */
+function spawnFor(cwd: string, old?: ClaudeSession) {
+  if (old) return respawn(cwd, old)
+  const last = loadSessions(cwd).find(e => !e.gone)
+  return last ? spawnResumed(cwd, last.id) : spawnSession(cwd)
 }
 
 export function expandPath(p: string) {
@@ -95,7 +215,7 @@ export function openProject(rawPath: unknown): string | null {
   const existing = sessions.get(cwd)
   if (!existing || !existing.alive) {
     // Show the project, but do not start an agent that cannot work.
-    if (agent !== 'not-found' && agent !== 'signed-out') spawnSession(cwd, existing?.items)
+    if (agent !== 'not-found' && agent !== 'signed-out') spawnFor(cwd, existing)
   }
   hub.broadcast(helloMessage())
   return null
@@ -107,13 +227,57 @@ export function restartSession(): string | null {
   const old = sessions.get(current)
   if (old?.alive) return null
   if (!findClaude()) { setAgent('not-found'); return 'Claude Code was not found.' }
-  spawnSession(current, old?.items)
+  if (old) respawn(current, old)
+  else spawnSession(current)
   hub.broadcast(helloMessage())
   return null
 }
 
+/** Story 1's rule: never leave a session the agent is working in or waiting on (INV-1). */
+function idleOrRefuse(): string | null {
+  const s = currentSession()
+  if (s?.alive && (s.busy || s.cards.length > 0)) return `Claude is still working in ${s.name}. Answer it or wait, then switch.`
+  return null
+}
+
+function replaceCurrent(start: (cwd: string) => ClaudeSession | null): string | null {
+  if (!current) return 'Pick a project first.'
+  if (agent === 'not-found' || agent === 'signed-out') return agent === 'not-found' ? 'Claude Code was not found.' : 'Sign in with Claude Code itself.'
+  const busy = idleOrRefuse()
+  if (busy) return busy
+  if (!findClaude()) { setAgent('not-found'); return 'Claude Code was not found.' }
+  const cwd = current
+  const old = sessions.get(cwd)
+  if (old) { old.stop(); sessions.delete(cwd) }
+  if (!start(cwd)) return 'Claude Code was not found.'
+  hub.broadcast(helloMessage())
+  return null
+}
+
+/** E01-REQ-18: the current idle session stops and the picked one resumes with `--resume <id>`. */
+export function resumeSession(id: unknown): string | null {
+  if (!current) return 'Pick a project first.'
+  const entry = typeof id === 'string' ? loadSessions(current).find(e => e.id === id) : undefined
+  if (!entry) return 'That session is not in this project.'
+  if (entry.gone) return GONE_TEXT
+  const s = currentSession()
+  if (s?.alive && s.sessionId === entry.id) {
+    // Already the one showing: answer with a hello so the phone leaves the list.
+    hub.broadcast(helloMessage())
+    return null
+  }
+  return replaceCurrent(cwd => spawnResumed(cwd, entry.id))
+}
+
+/** A fresh session, recorded once it reports its id. */
+export function newSession(): string | null {
+  return replaceCurrent(cwd => spawnSession(cwd))
+}
+
 /** For tests and shutdown. */
 export function stopAll() {
+  // SIGTERM is not waited for: save every chat now.
+  for (const sv of savers.values()) sv.flush()
   for (const s of sessions.values()) s.stop()
   sessions.clear()
   current = null

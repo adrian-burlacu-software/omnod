@@ -24,9 +24,14 @@ export interface SessionInfo {
   model: string | null
   activeModel: string | null
   allowAll: boolean
+  /** a resumed session the agent has not answered yet */
+  starting?: boolean
   commands: AgentCommand[]
   models: AgentModel[]
 }
+
+/** A session Omnod started in this project (E01-REQ-17). Times are ms since the epoch. */
+export interface SessionEntry { id: string, started: number, lastActive: number, label: string, gone?: boolean }
 
 interface State {
   connected: boolean
@@ -47,6 +52,10 @@ interface State {
   restore: { n: number, text: string, files: string[] } | null
   announce: string
   themeTick: number
+  /** the current project's sessions, newest first */
+  sessions: SessionEntry[]
+  /** the showing session's id, null until a fresh one reports it */
+  sessionId: string | null
 }
 
 const state = reactive<State>({
@@ -64,6 +73,8 @@ const state = reactive<State>({
   restore: null,
   announce: '',
   themeTick: 0,
+  sessions: [],
+  sessionId: null,
 })
 
 let ws: WebSocket | null = null
@@ -108,6 +119,8 @@ function onMessage(raw: string) {
       state.busy = !!m.busy
       state.ended = !!m.ended
       state.info = m.info ?? null
+      state.sessions = Array.isArray(m.sessions) ? m.sessions : []
+      state.sessionId = m.sessionId ?? null
       if (state.cards[0]) say('waiting for you. ' + cardWords(state.cards[0]))
       break
     case 'agent':
@@ -145,6 +158,10 @@ function onMessage(raw: string) {
       break
     case 'info':
       state.info = m.info
+      break
+    case 'sessions':
+      state.sessions = Array.isArray(m.sessions) ? m.sessions : []
+      state.sessionId = m.sessionId ?? null
       break
     case 'note':
       state.notice = m.text
@@ -228,6 +245,8 @@ export function useOmnod() {
     deny: (id: string) => send({ t: 'deny', id }),
     answer: (id: string, answers: Record<string, string>) => send({ t: 'answer', id, answers }),
     restart: () => send({ t: 'restart' }),
+    resume: (id: string) => send({ t: 'resume', id }),
+    newSession: () => send({ t: 'new_session' }),
     recheck: () => send({ t: 'recheck' }),
     clearNotice: () => { state.notice = '' },
   }

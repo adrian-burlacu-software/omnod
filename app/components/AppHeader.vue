@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-const props = defineProps<{ project: string | null, working: boolean, waiting: boolean, view: 'chat' | 'projects' | 'settings' }>()
-const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'settings'] }>()
+const props = defineProps<{ project: string | null, working: boolean, waiting: boolean, view: 'chat' | 'projects' | 'sessions' | 'settings' }>()
+const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'sessions' | 'settings'] }>()
 const menuOpen = defineModel<boolean>('menuOpen', { default: false })
 const agentOpen = defineModel<boolean>('agentOpen', { default: false })
 const agentBtn = ref<HTMLButtonElement | null>(null)

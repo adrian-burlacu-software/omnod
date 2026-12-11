@@ -20,7 +20,7 @@ export type UiEvent =
   | { type: 'permission', requestId: string, tool: string, toolName: string, summary: string, input: Record<string, unknown> }
   | { type: 'question', requestId: string, questions: Question[], input: Record<string, unknown> }
   | { type: 'unsupported_request', requestId: string }
-  | { type: 'result', outcome: 'ok' | 'stopped' | 'error', message?: string }
+  | { type: 'result', outcome: 'ok' | 'stopped' | 'error' | 'gone', message?: string, fallback?: 'stopped' | 'error' }
   | { type: 'signed_out' }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -130,7 +130,16 @@ export function normalize(msg: unknown): UiEvent[] {
     }
 
     case 'result': {
-      const text = str(m.result) || (Array.isArray(m.errors) ? m.errors.filter((e: unknown) => typeof e === 'string').join('; ') : '')
+      const errors = Array.isArray(m.errors) ? m.errors.filter((e: unknown) => typeof e === 'string').join('; ') : ''
+      const text = str(m.result) || errors
+      // `--resume` of a session the agent no longer has (checked live, Claude Code 2.1.345): an error
+      // result whose `errors` (never the reply text) name it. Only a candidate: the session decides,
+      // from whether it resumed and ran no turn yet, and otherwise applies `fallback`.
+      const failed = m.is_error === true || m.subtype === 'error_during_execution'
+      if (failed && /No conversation found with session ID/i.test(errors)) {
+        const fallback = m.subtype === 'error_during_execution' ? 'stopped' : 'error'
+        return [{ type: 'result', outcome: 'gone', message: errors.slice(0, 300), fallback }]
+      }
       if (looksSignedOut(text)) return [{ type: 'signed_out' }, { type: 'result', outcome: 'error', message: text }]
       // Stopped if Omnod interrupted the turn (the session knows); otherwise a real failure.
       if (m.subtype === 'error_during_execution') return [{ type: 'result', outcome: 'stopped', message: text || undefined }]

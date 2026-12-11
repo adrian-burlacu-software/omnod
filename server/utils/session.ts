@@ -15,6 +15,22 @@ export const CLAUDE_ARGS = [
 /** The modes offered, in order. Never bypassPermissions or dontAsk. */
 export const MODES = ['auto', 'default', 'acceptEdits', 'plan'] as const
 export type Mode = typeof MODES[number]
+/** A model value safe to pass as an argument: never one that starts with '-'. */
+export const validModel = (m: unknown): m is string => typeof m === 'string' && m.length <= 100 && /^[A-Za-z0-9][\w.:\[\]-]*$/.test(m)
+export const isMode = (m: unknown): m is Mode => typeof m === 'string' && (MODES as readonly string[]).includes(m)
+
+/**
+ * The spawn arguments: CLAUDE_ARGS with the starting mode (a saved one of the four offered, else
+ * auto), the saved model if any, and `--resume <id>` for a session picked from the list (E01-REQ-18).
+ * Never `--continue` or `--fork-session`.
+ */
+export function claudeArgs(o: { mode?: string, model?: string | null, resumeId?: string } = {}): string[] {
+  const args = [...CLAUDE_ARGS]
+  if (isMode(o.mode)) args[args.length - 1] = o.mode
+  if (o.model && validModel(o.model)) args.push('--model', o.model)
+  if (o.resumeId) args.push('--resume', o.resumeId)
+  return args
+}
 
 /** A prompt attachment: a project file already read and checked (see attach.ts). */
 export interface Attachment { path: string, text: string }
@@ -28,6 +44,8 @@ export interface SessionInfo {
   /** The model id the CLI reports it is using. */
   activeModel: string | null
   allowAll: boolean
+  /** a resumed session the agent has not answered yet: prompts wait */
+  starting: boolean
   commands: AgentCommand[]
   models: AgentModel[]
 }
@@ -66,15 +84,45 @@ export type Wire =
 export const QUESTION_ANSWER_MODE: 'allow' | 'deny' = 'allow'
 
 let nextId = 1
-const newId = () => nextId++
+export const newId = () => nextId++
+
+/**
+ * Items from a saved transcript, vetted kind by kind and given fresh ids so they never clash with
+ * live ones. `ended` lines are not kept.
+ */
+export function restoreItems(raw: readonly Record<string, unknown>[]): Item[] {
+  const str = (v: unknown, max = 200_000) => (typeof v === 'string' ? v.slice(0, max) : '')
+  const out: Item[] = []
+  for (const r of raw) {
+    const id = newId()
+    switch (r.k) {
+      case 'user': {
+        const it: Item = { k: 'user', id, text: str(r.text) }
+        if (Array.isArray(r.files)) it.files = r.files.filter((f): f is string => typeof f === 'string').slice(0, 10).map(f => f.slice(0, 500))
+        out.push(it)
+        break
+      }
+      case 'agent': case 'step': out.push({ k: r.k, id, text: str(r.text) }); break
+      case 'note': out.push(r.tone === 'error' ? { k: 'note', id, text: str(r.text), tone: 'error' } : { k: 'note', id, text: str(r.text) }); break
+      case 'stopped': out.push({ k: 'stopped', id }); break
+      case 'error': out.push({ k: 'error', id, title: str(r.title, 200), detail: str(r.detail, 2000) }); break
+    }
+  }
+  return out
+}
 const stripAnsi = (s: string) => s.replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '')
 
 export interface SessionOptions {
   cwd: string
   bin: string
-  /** Earlier items to keep showing after Start again. */
+  /** Earlier items to keep showing: after Start again, or a resumed session's saved chat. */
   transcript?: Item[]
   args?: string[]
+  /** Resume this session (`--resume <id>`); its transcript is its own. */
+  resumeId?: string
+  /** Starting mode (one of MODES; anything else means auto) and model (none: the CLI's default). */
+  mode?: string
+  model?: string | null
 }
 
 export class ClaudeSession extends EventEmitter {
@@ -82,6 +130,20 @@ export class ClaudeSession extends EventEmitter {
   readonly name: string
   readonly bin: string
   readonly items: Item[]
+  /** Items from this index on belong to this session (earlier ones are a previous session's). */
+  /** Changes when the agent starts a new session id mid-run (for example after /clear). */
+  ownFrom: number
+  readonly resumeId: string | undefined
+  /** A resumed session until its initialize answer arrives: prompts wait (it may turn out gone). */
+  starting: boolean
+  /** A user turn has been sent in this process. */
+  private prompted = false
+  /** The agent's session id: the resumed one, or the first `system init`'s. */
+  sessionId: string | null = null
+  /** The agent no longer has the session asked for with `--resume`. */
+  gone = false
+  /** The model this process was spawned with, checked against the agent's list at initialize. */
+  private startModel: string | null
   private args: string[]
   private proc: ChildProcessWithoutNullStreams | null = null
   private pending = new Map<string, { card: Card, input: Record<string, unknown> }>()
@@ -92,7 +154,7 @@ export class ClaudeSession extends EventEmitter {
   private interrupts = 0
   private controls = 0
   /** Control requests sent and not yet answered, by request id. */
-  private inflight = new Map<string, { kind: 'mode' | 'model', value: string }>()
+  private inflight = new Map<string, { kind: 'mode' | 'model', value: string, quiet?: boolean }>()
   /** Started with `--permission-mode auto`; replaced by what the CLI reports. */
   mode = 'auto'
   model: string | null = null
@@ -113,14 +175,31 @@ export class ClaudeSession extends EventEmitter {
     this.name = basename(opts.cwd) || opts.cwd
     this.bin = opts.bin
     this.items = opts.transcript ? [...opts.transcript] : []
-    this.args = opts.args ?? CLAUDE_ARGS
+    this.resumeId = opts.resumeId
+    this.sessionId = opts.resumeId ?? null
+    this.ownFrom = opts.resumeId ? 0 : this.items.length
+    this.starting = !!opts.resumeId
+    if (isMode(opts.mode)) this.mode = opts.mode
+    this.startModel = opts.model || null
+    this.model = this.startModel
+    this.args = opts.args ?? claudeArgs({ mode: this.mode, model: this.startModel, resumeId: opts.resumeId })
+  }
+
+  /** This session's own items (what its transcript file holds). */
+  ownItems(): Item[] { return this.items.slice(this.ownFrom).filter(i => i.k !== 'ended') }
+
+  /** The first prompt's first line, about 60 characters: the session's label in the list. */
+  label(): string {
+    const u = this.items.slice(this.ownFrom).find(i => i.k === 'user') as Extract<Item, { k: 'user' }> | undefined
+    const l = (u?.text.split('\n')[0] ?? '').trim()
+    return l.length > 60 ? l.slice(0, 59) + '…' : l
   }
 
   get busy() { return this.turns > 0 }
   get cards(): Card[] { return [...this.pending.values()].map(p => p.card) }
 
   info(): SessionInfo {
-    return { mode: this.mode, model: this.model, activeModel: this.activeModel, allowAll: this.allowAll, commands: this.commands, models: this.models }
+    return { mode: this.mode, model: this.model, activeModel: this.activeModel, allowAll: this.allowAll, starting: this.starting, commands: this.commands, models: this.models }
   }
 
   snapshot() {
@@ -130,16 +209,16 @@ export class ClaudeSession extends EventEmitter {
   private emitInfo() { this.emitWire({ t: 'info', info: this.info() }) }
   private note(text: string) { this.emitWire({ t: 'note', text }) }
 
-  private control(kind: 'mode' | 'model', request: Record<string, unknown>, value: string): boolean {
+  private control(kind: 'mode' | 'model', request: Record<string, unknown>, value: string, quiet = false): boolean {
     const id = `${kind}-${++this.controls}`
     if (!this.send({ type: 'control_request', request_id: id, request })) return false
-    this.inflight.set(id, { kind, value })
+    this.inflight.set(id, { kind, value, quiet })
     return true
   }
 
   /** E01-REQ-12: the mode changes once the CLI confirms it. */
   setMode(mode: unknown): boolean {
-    if (typeof mode !== 'string' || !(MODES as readonly string[]).includes(mode)) return false
+    if (!isMode(mode)) return false
     return this.control('mode', { subtype: 'set_permission_mode', mode }, mode)
   }
 
@@ -219,7 +298,8 @@ export class ClaudeSession extends EventEmitter {
    */
   prompt(text: string, attachments: Attachment[] = []): boolean {
     const t = text.trim()
-    if (!t || !this.alive) return false
+    if (!t || !this.alive || this.starting) return false
+    this.prompted = true
     this.currentText = null
     this.lastError = ''
     this.lastStderr = ''
@@ -352,22 +432,46 @@ export class ClaudeSession extends EventEmitter {
       case 'signed_out':
         this.emitWire({ t: 'signed_out' })
         break
-      case 'result':
+      case 'result': {
+        let outcome = ev.outcome
+        if (outcome === 'gone') {
+          if (this.resumeId && !this.prompted) {
+            // E01-REQ-18: the agent no longer has this session; it exits next. Not an error card.
+            this.gone = true
+            break
+          }
+          outcome = ev.fallback ?? 'error'
+        }
         this.currentText = null
+        // A real turn end is a result after a prompt, not an exit or a stray result.
+        const turnEnded = this.turns > 0
         if (this.turns > 0) this.turns--
-        if (ev.outcome === 'stopped' && this.interrupting) {
+        if (outcome === 'stopped' && this.interrupting) {
           // Nothing waits once the stopped turn is over: drop any card it left.
           if (this.turns === 0) for (const id of [...this.pending.keys()]) { this.pending.delete(id); this.emitWire({ t: 'card_done', id }) }
           this.push({ k: 'stopped', id: newId() })
         }
-        else if (ev.outcome !== 'ok') {
+        else if (outcome !== 'ok') {
           this.lastError = (ev.message || 'The turn ended with an error.').slice(0, 500)
           this.push({ k: 'note', id: newId(), text: this.lastError, tone: 'error' })
         }
         this.interrupting = false
         this.emitWire({ t: 'busy', busy: this.busy })
+        if (turnEnded) this.emit('turn_end')
         break
+      }
       case 'init':
+        if (ev.sessionId && ev.sessionId !== this.sessionId) {
+          const prev = this.sessionId ? { id: this.sessionId, from: this.ownFrom } : null
+          if (prev) {
+            // A new id mid-run (/clear): the new session starts at the prompt in flight.
+            let i = this.items.length
+            if (this.busy) for (let k = this.items.length - 1; k >= this.ownFrom; k--) if (this.items[k]!.k === 'user') { i = k; break }
+            this.ownFrom = i
+          }
+          this.sessionId = ev.sessionId
+          this.emit('session', ev.sessionId, prev && { ...prev, to: this.ownFrom })
+        }
         if (ev.model && ev.model !== this.activeModel) { this.activeModel = ev.model; this.emitInfo() }
         if (ev.mode && ev.mode !== this.mode) { this.mode = ev.mode; this.emitInfo() }
         break
@@ -375,22 +479,38 @@ export class ClaudeSession extends EventEmitter {
         if (ev.mode !== this.mode) { this.mode = ev.mode; this.emitInfo() }
         break
       case 'init_info':
+        this.starting = false
         this.commands = ev.commands
         this.models = ev.models
         if (ev.mode) this.mode = ev.mode
+        this.emit('models', ev.models.map(m => m.value))
+        if (this.startModel && ev.models.length && !ev.models.some(m => m.value === this.startModel)) {
+          // A saved model the agent no longer offers: back to its default, and forget it.
+          this.model = null
+          this.emit('drop_model', this.startModel)
+          const def = ev.models.find(m => m.value === 'default')
+          if (def) this.control('model', { subtype: 'set_model', model: def.value }, def.value, true)
+        }
+        this.startModel = null
         this.emitInfo()
         break
       case 'control_result': {
+        // A refused initialize still means the agent is up: prompts may go.
+        if (ev.requestId === 'init' && this.starting) { this.starting = false; this.emitInfo() }
         const c = this.inflight.get(ev.requestId)
         if (!c) break
         this.inflight.delete(ev.requestId)
         if (!ev.ok) {
+          if (c.quiet) break
           const what = c.kind === 'mode' ? 'mode' : 'model'
           this.note(`Claude kept its ${what}: ${ev.error || 'the change was refused.'}`)
           break
         }
         if (c.kind === 'mode') this.mode = ev.value || c.value
+        else if (c.quiet) { if (ev.value) this.activeModel = ev.value }
         else { this.model = c.value; if (ev.value) this.activeModel = ev.value }
+        // The user's pick, confirmed by the CLI: remembered for the next session (never allow all).
+        if (!c.quiet) this.emit('remember', c.kind, c.kind === 'mode' ? this.mode : c.value)
         this.emitInfo()
         break
       }
@@ -417,7 +537,7 @@ export class ClaudeSession extends EventEmitter {
     }
     this.turns = 0
     this.inflight.clear()
-    if (!this.stopping) {
+    if (!this.stopping && !this.gone) {
       if (wasWorking) {
         const detail = this.lastStderr || this.lastError || (signal ? `Claude Code was stopped (${signal}).` : `Claude Code exited with code ${code}.`)
         this.push({ k: 'error', id: newId(), title: 'Session ended', detail })

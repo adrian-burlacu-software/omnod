@@ -10,13 +10,22 @@
 //   "waitstop" -> a Write permission request; an interrupt cancels it (control_cancel_request)
 //   "crash"    -> a few deltas, a line on stderr, then exit 3 mid-turn
 //   "signout"  -> a result in the CLI's not-logged-in wording
+//   "noconv"   -> a reply mentioning "No conversation found" ("noconv-error": a failed turn naming it)
+//   "/clear"   -> a new session id from then on, then the "ok" turn
 //   anything else -> the fixture's "ok" turn, with malformed lines mixed in
 // Control requests: `initialize` answers commands, models and the mode plus fields Omnod must drop
 // (`account`, `stored_login_organization_uuid`); `set_permission_mode` and `set_model` answer like the
 // real CLI (errors for an unknown mode or model, or for the mode in FAKE_CLAUDE_REFUSE_MODE), and each
 // turn's `system init` reports the current model and mode.
+// Sessions: each run gets a fresh id (reported in every `system init`), saved with its first prompt
+// in FAKE_CLAUDE_SESSIONS (a folder; default under the temp dir). `--resume <id>` with a known id
+// keeps that id, replays nothing, and answers prompts about "before" with the first prompt
+// ("banana"); an unknown id prints the real CLI's "No conversation found" text and result, then
+// exits 1 (as Claude Code 2.1.345 does, at startup). `--model <value>` starts on that model.
 // `auth status --json` prints FAKE_CLAUDE_LOGGED_IN (default true) plus fields Omnod must drop.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +38,25 @@ if (args[0] === 'auth') {
 }
 if (process.env.FAKE_CLAUDE_ARGS_OUT) writeFileSync(process.env.FAKE_CLAUDE_ARGS_OUT, JSON.stringify({ args, hasKey: 'ANTHROPIC_API_KEY' in process.env, marker: process.env.FAKE_ENV_MARKER ?? null }))
 
+const SESSIONS = process.env.FAKE_CLAUDE_SESSIONS || join(tmpdir(), 'omnod-fake-claude-sessions')
+const resumeArg = args.indexOf('--resume')
+const resumeId = resumeArg >= 0 ? args[resumeArg + 1] : null
+const sessionFile = id => join(SESSIONS, String(id).replace(/[^A-Za-z0-9_-]/g, '_') + '.json')
+if (resumeId && !existsSync(sessionFile(resumeId))) {
+  process.stdout.write(`No conversation found with session ID: ${resumeId}\n`)
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', duration_ms: 0, is_error: true, num_turns: 0, session_id: resumeId, errors: [`No conversation found with session ID: ${resumeId}`] }) + '\n')
+  process.exit(1)
+}
+let sessionId = resumeId || randomUUID()
+const firstPrompt = resumeId ? JSON.parse(readFileSync(sessionFile(resumeId), 'utf8')).first : null
+let saved = !!resumeId
+function remember(text) {
+  if (saved) return
+  saved = true
+  mkdirSync(SESSIONS, { recursive: true })
+  writeFileSync(sessionFile(sessionId), JSON.stringify({ first: text }))
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const fixture = readFileSync(join(HERE, 'fixtures', 'spike-events.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
 const fixtureInit = fixture.find(m => m.type === 'control_response')
@@ -40,7 +68,8 @@ const MODELS = [
 const MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default', 'dontAsk', 'plan']
 const modeArg = args.indexOf('--permission-mode')
 let mode = modeArg >= 0 ? args[modeArg + 1] : 'default'
-let model = 'claude-opus-5-5'
+const modelArg = args.indexOf('--model')
+let model = modelArg >= 0 ? (MODELS.find(x => x.value === args[modelArg + 1])?.resolvedModel ?? args[modelArg + 1]) : 'claude-opus-5-5'
 const initResp = {
   type: 'control_response',
   response: {
@@ -73,6 +102,7 @@ const out = m => process.stdout.write((typeof m === 'string' ? m : JSON.stringif
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const fix = (m) => {
   const o = JSON.parse(JSON.stringify(m).replaceAll('/home/user/project', process.cwd()))
+  if (o.session_id) o.session_id = sessionId
   if (o.type === 'system' && o.subtype === 'init') { o.model = model; o.permissionMode = mode }
   return o
 }
@@ -171,7 +201,7 @@ async function runSignout() {
 
 const startText = () => out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, parent_tool_use_id: null })
 const delta = text => out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, parent_tool_use_id: null })
-const initLine = () => out(fix({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id: 'fake-session' }))
+const initLine = () => out(fix({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id: sessionId }))
 const stoppedResult = () => out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: null })
 
 async function runLong() {
@@ -210,6 +240,24 @@ async function runPlan() {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'plan ' + ans.behavior })
 }
 
+// A reply that merely mentions the phrase, or a failed turn naming it in `errors`: never "gone".
+async function runNoConv(text) {
+  initLine()
+  const said = 'The CLI prints "No conversation found with session ID" for a missing session.'
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: said }] }, parent_tool_use_id: null })
+  if (text === 'noconv-error') out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['No conversation found with session ID: x'] })
+  else out({ type: 'result', subtype: 'success', is_error: false, result: said })
+}
+
+async function runRecall() {
+  initLine()
+  startText()
+  delta('You asked: ')
+  delta(firstPrompt)
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: 'You asked: ' + firstPrompt }] }, parent_tool_use_id: null })
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'You asked: ' + firstPrompt, session_id: sessionId })
+}
+
 async function runOk() {
   out('this is not json')
   out('{"type": broken')
@@ -219,7 +267,11 @@ async function runOk() {
 for (;;) {
   if (!queue.length) await new Promise(r => { wake = r })
   const text = String(queue.shift())
-  if (/crash/i.test(text)) await runCrash()
+  if (text === '/clear') { sessionId = randomUUID(); saved = false }
+  remember(text)
+  if (/^noconv/.test(text)) await runNoConv(text)
+  else if (firstPrompt !== null && /before|earlier/i.test(text)) await runRecall()
+  else if (/crash/i.test(text)) await runCrash()
   else if (/question/i.test(text)) await runQuestion()
   else if (/write/i.test(text)) await runWrite()
   else if (/waitstop/i.test(text)) await runWaitStop()

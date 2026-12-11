@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 
-const props = defineProps<{ view: 'chat' | 'projects' | 'settings' }>()
-const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'settings'] }>()
+const props = defineProps<{ view: 'chat' | 'projects' | 'sessions' | 'settings' }>()
+const emit = defineEmits<{ go: [view: 'chat' | 'projects' | 'sessions' | 'settings'] }>()
 const open = defineModel<boolean>('open', { default: false })
 const opener = ref<HTMLButtonElement | null>(null)
 const list = ref<HTMLUListElement | null>(null)
@@ -16,7 +16,7 @@ watch(open, async (o) => {
   }
 })
 
-function go(v: 'chat' | 'projects' | 'settings') {
+function go(v: 'chat' | 'projects' | 'sessions' | 'settings') {
   open.value = false
   emit('go', v)
 }
@@ -51,6 +51,11 @@ function onKey(e: KeyboardEvent) {
     <li role="none">
       <button role="menuitem" :aria-current="props.view === 'projects' ? 'true' : undefined" @click="go('projects')">
         <span>Projects</span><span aria-hidden="true">›</span>
+      </button>
+    </li>
+    <li role="none">
+      <button role="menuitem" :aria-current="props.view === 'sessions' ? 'true' : undefined" @click="go('sessions')">
+        <span>Sessions</span><span aria-hidden="true">›</span>
       </button>
     </li>
     <li role="none">

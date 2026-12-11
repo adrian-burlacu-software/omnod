@@ -18,8 +18,9 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | **Changes sheet** (right) | Git changes | Tap a change card; swipe in from the right edge; ☰ Changes | Every change since the last review as a live diff, with Accept and Reject; the only place to accept or reject |
 | **Files sheet** (left) | Project structure | Swipe in from the left edge; ☰ Files | The project tree; changed files carry a live dot |
 | **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet; ☰ an open file | One file at full width, with tabs for every open file and a ‹ back button |
-| **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state in words, mode, model, "allow all" switch and Stop. Four modes are offered: auto (the start mode), ask, accept edits, plan; never bypass or don't-ask (the user, 2026-12-11). The model list is the agent's own |
-| **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes, any open file, Projects or Settings, so the user never flicks through sheets to get somewhere |
+| **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state in words, mode, model, "allow all" switch and Stop. Four modes are offered: auto, ask, accept edits, plan; never bypass or don't-ask (the user, 2026-12-11). The model list is the agent's own. The last mode and model the agent confirmed are remembered per agent and every new or resumed session starts with them (auto and the agent's default until the user picks others); plan and allow all are never remembered (the user, 2026-12-11) |
+| **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes, any open file, Projects, Sessions or Settings, so the user never flicks through sheets to get somewhere |
+| **Sessions** (full screen, over chat) | — | ☰ Sessions; an empty chat lists them too | The project's sessions Omnod started, newest first, each with its first prompt and a relative time ("2 h ago"); "New session" at the top; a session the agent no longer has reads "This session can't be resumed". Switching is refused while Claude works or waits |
 | **Settings** (full screen, over chat) | — | ☰ Settings | Device settings such as "Keep screen on" (held only while Omnod is visible) |
 
 **Persistent chrome:**
@@ -106,10 +107,10 @@ Failure path: if the agent changes the same file, both edits are kept (INV-4).
 
 ### Flow 3 — Pick up where you left off
 
-1. Omnod restarts; Chat lists the project's earlier sessions.
-2. The user taps one; the conversation returns and the user asks on.
+1. Omnod restarts and the user opens a project; its most recent session resumes by itself, with Omnod's saved copy of the conversation shown.
+2. For another one: ☰ → Sessions (newest first, "New session" at the top), or the list an empty chat shows. The user taps a session; the conversation returns and the user asks on, and Claude remembers it.
 
-Failure path: if the agent no longer has that session, Chat says "This session can't be resumed".
+Failure path: if the agent no longer has that session, Chat says "This session can't be resumed" in place of the conversation, the session is marked so in the list, and a fresh session starts. Only sessions Omnod started are listed; Omnod never reads Claude Code's own files (INV-6).
 
 ## Mockups
 

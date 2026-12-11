@@ -53,7 +53,7 @@ The user asks Claude Code for a change from the phone and sees it through withou
 - **E01-REQ-08 — Allow all:** WHILE "allow all" is on for a session, Omnod shall allow that session's permission requests without asking the user.
 - **E01-REQ-09 — Type or dictate:** The prompt box shall accept text from the phone's keyboard and from Android dictation.
 - **E01-REQ-10 — Attach project files:** WHEN the user attaches a project file to a prompt, Omnod shall send that file with the prompt.
-- **E01-REQ-11 — Auto by default:** WHEN a session starts, Omnod shall put the agent in auto mode.
+- **E01-REQ-11 — Auto by default:** WHEN a session starts, Omnod shall use the mode the user last picked for that agent, else auto mode.
 - **E01-REQ-12 — Switch modes:** WHEN the user picks another mode, Omnod shall switch the session to that mode.
 - **E01-REQ-13 — Choose the model:** WHEN the user picks a model, Omnod shall use that model for the session's next turn.
 - **E01-REQ-14 — Stop:** WHEN the user taps stop, Omnod shall interrupt the agent's current turn.
@@ -103,4 +103,5 @@ The user asks Claude Code for a change from the phone and sees it through withou
 - Decision: 2026-12-11 — the proot proof is a spike that goes first, so work starts while UX is designed; story 1 builds on its answer.
 - Decision: 2026-12-11 — the user kept E01-REQ-07 (show the agent's last error when it exits mid-turn) and E01-REQ-13 (a model change applies from the next turn).
 - Decision: 2026-12-11 — the user confirmed sign-in detection through the agent's own response, never credential files.
+- Decision: 2026-12-11 — the user chose to remember the mode and model per agent across sessions and restarts; allow all is never remembered (INV-2). E01-REQ-11 now means auto until the user picks another mode; plan is never remembered.
 - Decision: 2026-12-11 — no epic PRD: the parent PRD, its saved notes and personal stakes settle how this epic works.

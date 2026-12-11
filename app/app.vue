@@ -2,12 +2,12 @@
 // The Chat surface (EXPERIENCE.md option E, alpha scope): header, stream, cards, prompt bar, project picker.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-type View = 'chat' | 'projects' | 'settings'
+type View = 'chat' | 'projects' | 'sessions' | 'settings'
 
 const omnod = useOmnod()
 const s = omnod.state
 
-const overlay = ref<null | 'projects' | 'settings'>(null)
+const overlay = ref<null | 'projects' | 'sessions' | 'settings'>(null)
 useKeepAwake()
 useAppHeight()
 useChatScale()
@@ -27,12 +27,13 @@ const waiting = computed(() => s.cards.length > 0)
 const working = computed(() => s.busy && !waiting.value)
 
 const blocked = computed(() => s.agent === 'not-found' || s.agent === 'signed-out')
-const promptDisabled = computed(() => !s.connected || !s.project || blocked.value || s.ended)
+const promptDisabled = computed(() => !s.connected || !s.project || blocked.value || s.ended || !!s.info?.starting)
 const placeholder = computed(() => {
   if (!s.connected) return 'reconnecting…'
   if (s.agent === 'not-found') return 'Claude Code was not found'
   if (s.agent === 'signed-out') return 'Sign in with Claude Code itself'
   if (s.ended) return 'Session ended'
+  if (s.info?.starting) return 'resuming…'
   return 'ask claude…'
 })
 const emptyText = computed(() => {
@@ -60,6 +61,26 @@ function pick(path: string) {
 watch(() => s.project?.path, (p, old) => {
   if (p && p !== old && overlay.value === 'projects') history.back()
 })
+
+// Flow 3: a resumed or new session replaces the one showing; leave the list for the chat.
+const switching = ref(false)
+function resume(id: string) {
+  omnod.clearNotice()
+  switching.value = true
+  omnod.resume(id)
+}
+function startNew() {
+  omnod.clearNotice()
+  switching.value = true
+  omnod.newSession()
+}
+watch(() => s.helloCount, () => {
+  if (switching.value && overlay.value === 'sessions') history.back()
+  switching.value = false
+})
+watch(() => s.notice, (n) => { if (n) switching.value = false })
+// Switching is refused while Claude works or waits (story 1's rule).
+const locked = computed(() => s.busy || s.cards.length > 0)
 
 // Android back closes the topmost layer first.
 watch(layer, (now, was) => {
@@ -154,6 +175,17 @@ function onGo(v: View) {
       @pick="pick"
       @recheck="omnod.recheck()"
     />
+    <SessionList
+      v-else-if="view === 'sessions'"
+      :sessions="s.sessions"
+      :current="s.sessionId"
+      :project="s.project?.name ?? null"
+      :locked="locked"
+      :connected="s.connected"
+      :notice="s.notice"
+      @resume="resume"
+      @new="startNew"
+    />
     <SettingsScreen v-else-if="view === 'settings'" />
     <template v-else>
       <ChatStream
@@ -167,7 +199,21 @@ function onGo(v: View) {
         @deny="omnod.deny"
         @answer="omnod.answer"
         @restart="omnod.restart()"
-      />
+      >
+        <template #empty>
+          <SessionList
+            v-if="!blocked && s.sessions.some(e => e.id !== s.sessionId)"
+            inline
+            :sessions="s.sessions"
+            :current="s.sessionId"
+            :project="s.project?.name ?? null"
+            :locked="locked"
+            :connected="s.connected"
+            @resume="resume"
+            @new="startNew"
+          />
+        </template>
+      </ChatStream>
       <p v-if="blocked" class="notice inline-notice blocked" role="status">
         <span>{{ emptyText }}</span>
         <button class="btn" :disabled="!s.connected" @click="omnod.recheck()">Check again</button>

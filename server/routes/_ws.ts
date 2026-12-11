@@ -67,12 +67,15 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       if (typeof m.text !== 'string' || !m.text.trim()) return
       if (m.text.length > 100_000) return refuse('That message is too long.')
       if (!s.alive) return refuse('The session has ended. Tap Start again.')
+      // A resumed session may still turn out gone: the prompt waits until the agent has answered.
+      if (s.starting) return refuse('The session is still starting. Send again in a moment.')
       // E01-REQ-10: only files inside the open project, read and checked here.
       const att = await readAttachments(s.cwd, m.attachments)
       if (!att.ok) return refuse(att.error)
       // The project may have switched, or the session ended, while the files were read.
       if (currentSession() !== s) return refuse('The project changed before the message was sent.')
       if (!s.alive) return refuse('The session has ended. Tap Start again.')
+      if (s.starting) return refuse('The session is still starting. Send again in a moment.')
       if (!s.prompt(m.text, att.files)) refuse('The message could not be sent.')
       break
     }
@@ -100,6 +103,16 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       break
     case 'restart': {
       const err = restartSession()
+      if (err) fail(err)
+      break
+    }
+    case 'resume': {
+      const err = resumeSession(m.id)
+      if (err) fail(err)
+      break
+    }
+    case 'new_session': {
+      const err = newSession()
       if (err) fail(err)
       break
     }

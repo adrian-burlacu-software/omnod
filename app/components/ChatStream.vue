@@ -81,6 +81,7 @@ function onUp(e: PointerEvent) {
   >
     <div ref="inner" class="stream-inner">
       <p v-if="empty && !items.length && !cards.length" class="empty">{{ empty }}</p>
+      <slot v-if="!items.length && !cards.length" name="empty" />
       <ChatItem
         v-for="it in items" :key="it.id" :item="it"
         :can-restart="ended && it.id === lastId()"

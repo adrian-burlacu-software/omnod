@@ -45,6 +45,9 @@ describe.runIf(BUILT)('built server', () => {
     projects = mkdtempSync(join(tmpdir(), 'omnod-root-'))
     mkdirSync(join(projects, 'demo'))
     mkdirSync(join(projects, '.hidden'))
+    await startServer()
+  })
+  async function startServer() {
     server = spawn(process.execPath, ['bin/omnod.mjs', '--port', String(PORT), '--no-open'], {
       cwd: ROOT,
       env: { ...process.env, OMNOD_CLAUDE: new URL('./fake-claude.mjs', import.meta.url).pathname, OMNOD_PROJECTS: projects, OMNOD_THEME_DIR: join(projects, 'no-theme') },
@@ -56,7 +59,7 @@ describe.runIf(BUILT)('built server', () => {
       if (Date.now() > end) throw new Error('server did not start')
       await new Promise(r => setTimeout(r, 200))
     }
-  })
+  }
   afterAll(() => { server?.kill('SIGTERM') })
 
   it('serves the fallback theme with no-store and a lifted ink-secondary', async () => {
@@ -197,8 +200,68 @@ describe.runIf(BUILT)('built server', () => {
     c.send({ t: 'restart' })
     const h = await c.waitFor(m => m.t === 'hello' && m.ended === false)
     expect(h.project.name).toBe('demo')
+    // Start again resumes the crashed session (review 3): prompts wait until it has started.
+    expect(h.sessionId).toBeTruthy()
+    if (h.info?.starting !== false) await c.waitFor(m => m.t === 'info' && m.info.starting === false)
     c.send({ t: 'prompt', text: 'say ok' })
     await c.waitFor(m => m.t === 'patch' || (m.t === 'delta' && m.text === 'ok'))
     c.ws.close()
+  })
+
+  it('picks up where you left off: start, restart the server, list, resume (E01-REQ-17/18)', async () => {
+    const proj = join(projects, 'pickup')
+    mkdirSync(proj)
+    const a = client()
+    await a.opened
+    await a.waitFor(m => m.t === 'hello')
+    a.send({ t: 'open', path: proj })
+    const fresh = await a.waitFor(m => m.t === 'hello' && m.project?.name === 'pickup')
+    expect(fresh.sessions).toEqual([])
+    a.send({ t: 'prompt', text: 'banana' })
+    const listed = await a.waitFor(m => m.t === 'sessions' && m.sessions.length === 1)
+    const id = listed.sessions[0].id
+    expect(listed.sessionId).toBe(id)
+    expect(listed.sessions[0].label).toBe('banana')
+    await a.waitFor(m => m.t === 'busy' && m.busy === false)
+    // A second session, so the list has two and the first must be picked by hand.
+    a.send({ t: 'new_session' })
+    await a.waitFor(m => m.t === 'hello' && m.sessionId === null)
+    a.send({ t: 'prompt', text: 'say ok' })
+    await a.waitFor(m => m.t === 'sessions' && m.sessions.length === 2)
+    await a.waitFor(m => m.t === 'busy' && m.busy === false)
+    a.ws.close()
+
+    server.kill('SIGTERM')
+    await new Promise(r => server.once('exit', r))
+    await startServer()
+
+    const b = client()
+    await b.opened
+    const h0 = await b.waitFor(m => m.t === 'hello')
+    expect(h0.project).toBeNull()
+    b.send({ t: 'open', path: proj })
+    const h = await b.waitFor(m => m.t === 'hello' && m.project?.name === 'pickup')
+    expect(h.sessions.map((e: any) => e.label)).toEqual(['say ok', 'banana'])
+    expect(h.sessionId).toBe(h.sessions[0].id) // the newest resumed by itself
+    expect(h.items.map((i: any) => i.k)).toEqual(['user', 'agent'])
+
+    b.send({ t: 'resume', id })
+    const r = await b.waitFor(m => m.t === 'hello' && m.sessionId === id)
+    expect(r.items[0]).toMatchObject({ k: 'user', text: 'banana' })
+    // Prompts wait until the resumed session has started (review 4; refusal tested in resume.test.ts).
+    if (r.info.starting !== false) await b.waitFor(m => m.t === 'info' && m.info.starting === false)
+    b.send({ t: 'prompt', text: 'what did I ask before?' })
+    await b.waitFor(m => m.t === 'item' && m.item.k === 'agent')
+    await b.waitFor(m => m.t === 'busy' && m.busy === false)
+    const last = await (async () => {
+      b.got.length = 0
+      b.send({ t: 'recheck' })
+      return b.waitFor(m => m.t === 'hello')
+    })()
+    expect(last.items.at(-1)).toMatchObject({ k: 'agent', text: 'You asked: banana' })
+
+    b.send({ t: 'resume', id: 'not-here' })
+    expect((await b.waitFor(m => m.t === 'error')).message).toBe('That session is not in this project.')
+    b.ws.close()
   })
 })
