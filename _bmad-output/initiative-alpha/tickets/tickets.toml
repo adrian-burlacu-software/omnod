@@ -1,0 +1,61 @@
+# Omnod alpha: epics in build order, adopted verbatim from the PRD Epic map.
+# E01-E03 are the alpha; E04-E07 are later (E07 in the beta).
+
+[[epic]]
+id = 1
+slug = "epic-ask-and-watch"
+title = "Ask and watch"
+description = "The user asks Claude Code for a change from the phone and sees it through, answering its questions and permission requests by tap, without touching a terminal."
+covers = ["CAP-1", "CAP-2"]
+okrs = ["OKR-1"]
+
+[[epic]]
+id = 2
+slug = "epic-nod"
+title = "Nod"
+description = "Every change since the last review, by the agent or by hand, shows as a live diff; a rejected change is gone from the files and an accepted one stays."
+covers = ["CAP-3"]
+okrs = ["OKR-1"]
+after = [{ epic = 1, needs = "the app shell: server, WebSocket and phone layout" }]
+
+[[epic]]
+id = 3
+slug = "epic-read-the-code"
+title = "Read the code"
+description = "The user finds and reads any project file from the phone and fixes small things by hand."
+covers = ["CAP-4"]
+okrs = ["OKR-1"]
+after = [{ epic = 2, needs = "change review, which hand edits go through" }]
+
+[[epic]]
+id = 4
+slug = "epic-any-agent"
+title = "Any agent (later)"
+description = "The ask, watch and nod loop works with at least one non-Claude agent, through ACP or Codex JSON-RPC."
+covers = ["CAP-1"]
+after = [{ epic = 1, needs = "the adapter shape" }, { epic = 2, needs = "change review, so the loop includes the nod" }]
+
+[[epic]]
+id = 5
+slug = "epic-install-anywhere"
+title = "Install anywhere (later)"
+description = "Omnod installs on a fresh Linux machine with one command."
+covers = ["CAP-5"]
+after = [{ epic = 3, needs = "the alpha app to package" }]
+
+[[epic]]
+id = 6
+slug = "epic-home-screen-widget"
+title = "Home-screen widget (later)"
+description = "A Quickshell widget shows agent status and permission requests and opens the full view on tap."
+covers = ["CAP-6"]
+after = [{ epic = 1, needs = "sessions and permission requests to show" }]
+
+[[epic]]
+id = 7
+slug = "epic-several-agents"
+title = "Several agents at once (later, beta)"
+description = "The user keeps two agents busy from the phone, each in its own clone or worktree, and always knows which one is waiting."
+covers = ["CAP-7"]
+okrs = ["OKR-1"]
+after = [{ epic = 1, needs = "one comfortable agent session" }, { epic = 2, needs = "change review per clone or worktree" }, { epic = 4, needs = "the settled multi-protocol session code, so the two do not collide" }]
