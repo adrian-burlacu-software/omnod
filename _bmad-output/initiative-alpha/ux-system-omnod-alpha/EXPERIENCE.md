@@ -19,11 +19,12 @@ Settles OQ-4 (panes on a phone). Portrait phone first; one surface at a time, ne
 | **Files sheet** (left) | Project structure | Swipe in from the left edge; ☰ Files | The project tree; changed files carry a live dot |
 | **File view** (full width, over chat) | Code files in tabs | Tap a file in the Files sheet; ☰ an open file | One file at full width, with tabs for every open file and a ‹ back button |
 | **Agent quick view** (pop-over from the header) | Agents quickview | Tap the agent icon, top left | The agent's state, mode, model, "allow all" switch and stop |
-| **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes or any open file, so the user never flicks through sheets to get somewhere |
+| **☰ Menu** (top right) | — | Tap ☰ | Jumps straight to Chat, Files, Changes, any open file, Projects or Settings, so the user never flicks through sheets to get somewhere |
+| **Settings** (full screen, over chat) | — | ☰ Settings | Device settings such as "Keep screen on" (held only while Omnod is visible) |
 
 **Persistent chrome:**
 - **Header:** the agent icon (moves while working, still when waiting) at left, the project name, a live-change count, and ☰ at right.
-- **Prompt bar** at the bottom of Chat: agent chooser, the text box (keyboard or dictation) and the mic.
+- **Prompt bar** at the bottom of Chat: the text box (keyboard or dictation), the mic and an ↑ send button. No agent label: the user asked to save the room (2026-12-11); the placeholder names the agent, and choosing an agent lives in the agent quick view.
 
 **Change cards in the stream:**
 - A change card shows only the file name, the lines added and removed (`+4 −1`), and a live dot while the file is changing. It never shows the diff itself.

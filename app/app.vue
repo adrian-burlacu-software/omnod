@@ -1,0 +1,160 @@
+<script setup lang="ts">
+// The Chat surface (EXPERIENCE.md option E, alpha scope): header, stream, cards, prompt bar, project picker.
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+type View = 'chat' | 'projects' | 'settings'
+
+const omnod = useOmnod()
+const s = omnod.state
+
+const overlay = ref<null | 'projects' | 'settings'>(null)
+useKeepAwake()
+useFullscreen()
+const menuOpen = ref(false)
+const view = computed<View>(() => overlay.value ?? (s.project ? 'chat' : 'projects'))
+const waiting = computed(() => s.cards.length > 0)
+const working = computed(() => s.busy && !waiting.value)
+
+const blocked = computed(() => s.agent === 'not-found' || s.agent === 'signed-out')
+const promptDisabled = computed(() => !s.connected || !s.project || blocked.value || s.ended)
+const placeholder = computed(() => {
+  if (!s.connected) return 'reconnecting…'
+  if (s.agent === 'not-found') return 'Claude Code was not found'
+  if (s.agent === 'signed-out') return 'Sign in with Claude Code itself'
+  if (s.ended) return 'Session ended'
+  return 'ask claude…'
+})
+const emptyText = computed(() => {
+  if (s.agent === 'not-found') return 'Claude Code was not found.'
+  if (s.agent === 'signed-out') return 'Sign in with Claude Code itself.'
+  return `Ask Claude about ${s.project?.name ?? 'this project'}.`
+})
+
+function go(v: View) {
+  if (v === 'chat') {
+    if (overlay.value) history.back()
+  } else if (overlay.value !== v) {
+    if (overlay.value) history.replaceState({ omnod: v }, '')
+    else history.pushState({ omnod: v }, '')
+    overlay.value = v
+  }
+}
+
+function pick(path: string) {
+  omnod.clearNotice()
+  omnod.open(path)
+}
+
+// A successful open replaces the project; leave the picker.
+watch(() => s.project?.path, (p, old) => {
+  if (p && p !== old && overlay.value === 'projects') history.back()
+})
+
+// Android back closes the topmost layer first.
+watch(menuOpen, (o) => {
+  if (o) history.pushState({ omnod: 'menu' }, '')
+  else if (history.state?.omnod === 'menu') history.back()
+})
+function onPop() {
+  if (menuOpen.value) { menuOpen.value = false; return }
+  if (overlay.value && history.state?.omnod !== overlay.value) overlay.value = null
+}
+
+// Recolour without a reload on `theme` messages, focus and reconnects.
+// Only the newest link survives: a pending one is dropped when a newer tick supersedes it.
+let pendingTheme: HTMLLinkElement | null = null
+watch(() => s.themeTick, () => {
+  pendingTheme?.remove()
+  const next = document.createElement('link')
+  next.rel = 'stylesheet'
+  next.dataset.theme = ''
+  next.href = `/theme.css?t=${Date.now()}`
+  pendingTheme = next
+  next.onload = () => {
+    if (pendingTheme !== next) return
+    pendingTheme = null
+    document.querySelectorAll('link#theme, link[data-theme]').forEach((l) => { if (l !== next) l.remove() })
+    next.id = 'theme'
+  }
+  next.onerror = () => { if (pendingTheme === next) pendingTheme = null; next.remove() }
+  document.head.append(next)
+})
+
+function closeMenuOnOutside(e: PointerEvent) {
+  if (!menuOpen.value) return
+  const t = e.target as HTMLElement
+  if (!t.closest('.menu') && !t.closest('[aria-controls="app-menu"]')) {
+    menuOpen.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('popstate', onPop)
+  document.addEventListener('pointerdown', closeMenuOnOutside)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('popstate', onPop)
+  document.removeEventListener('pointerdown', closeMenuOnOutside)
+})
+
+function onGo(v: View) {
+  if (history.state?.omnod === 'menu') {
+    // The menu's history entry is dropped when it closes; navigate after that.
+    const after = () => { window.removeEventListener('popstate', after); go(v) }
+    window.addEventListener('popstate', after)
+  } else {
+    go(v)
+  }
+}
+</script>
+
+<template>
+  <div class="shell">
+    <ConnectionBar v-if="!s.connected && s.everConnected" />
+    <AppHeader
+      v-model:menu-open="menuOpen"
+      :project="s.project?.name ?? null"
+      :working="working"
+      :waiting="waiting"
+      :view="view"
+      @go="onGo"
+    />
+    <ProjectPicker
+      v-if="view === 'projects'"
+      :agent="s.agent"
+      :current="s.project?.path ?? null"
+      :notice="s.notice"
+      :connected="s.connected"
+      @pick="pick"
+      @recheck="omnod.recheck()"
+    />
+    <SettingsScreen v-else-if="view === 'settings'" />
+    <template v-else>
+      <ChatStream
+        :items="s.items"
+        :cards="s.cards"
+        :ended="s.ended"
+        :empty="blocked ? '' : emptyText"
+        :epoch="s.helloCount"
+        :connected="s.connected"
+        @allow="omnod.allow"
+        @deny="omnod.deny"
+        @answer="omnod.answer"
+        @restart="omnod.restart()"
+      />
+      <p v-if="blocked" class="notice inline-notice blocked" role="status">
+        <span>{{ emptyText }}</span>
+        <button class="btn" :disabled="!s.connected" @click="omnod.recheck()">Check again</button>
+      </p>
+      <p v-if="s.notice" class="notice inline-notice" role="alert">{{ s.notice }}</p>
+      <PromptBar :disabled="promptDisabled" :placeholder="placeholder" @send="t => { omnod.clearNotice(); omnod.prompt(t) }" />
+    </template>
+    <div class="sr-only" aria-live="polite" role="status">{{ s.announce }}</div>
+  </div>
+</template>
+
+<style scoped>
+.inline-notice { margin: 0; padding: var(--s1) var(--s3); }
+.blocked { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+.blocked .btn { flex: 0 1 auto; }
+</style>

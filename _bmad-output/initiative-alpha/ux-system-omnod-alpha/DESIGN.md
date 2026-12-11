@@ -52,7 +52,7 @@ components:
   prompt-bar:
     background: '{colors.surface-base}'
     field-border: '{colors.border-frame}'
-    chooser-text: '{colors.accent}'
+    send-icon: '{colors.accent}'
     min-height: '{spacing.touch}'
   message-user:
     border: '{colors.accent}'
@@ -118,7 +118,7 @@ Omnod has no fixed palette. The server reads the active Omarchy theme while it r
 - **Surfaces:** `{colors.surface-base}` for screens, `{colors.surface-raised}` for sheets, cards and the menu, `{colors.surface-sunken}` for the tab strip and code gutters.
 - **Ink:** `{colors.ink-primary}` for reading text, `{colors.ink-strong}` for the user's own messages and titles, `{colors.ink-secondary}` for steps, hints and meta.
 - **Frames:** `{colors.border-frame}` draws every tile and divider.
-- **Accent:** `{colors.accent}` marks the current tab, focus and the agent chooser; never decoration.
+- **Accent:** `{colors.accent}` marks the current tab, focus and the send button; never decoration.
 - **Status:** `{colors.status-add}` and `{colors.status-remove}` for added and removed lines and Accept/Reject; `{colors.status-waiting}` for permission cards, live "changing" dots and the waiting agent.
 - **Contrast rule (WCAG 2.2 AA):** before use, Omnod checks each text colour against the surface it sits on. If it is below 4.5:1 (3:1 for frames and icons), Omnod moves its lightness away from the surface until it passes, keeping the hue. Tokyo-night's `dark_foreground` (2.8:1) is lifted this way.
 
@@ -127,7 +127,7 @@ Omnod has no fixed palette. The server reads the active Omarchy theme while it r
 No downloaded fonts: Android's own families only.
 
 - `{typography.body}` (sans-serif) for chat replies, buttons and sheet text.
-- `{typography.label}` (monospace) for the nerdy bits: file names, `+4 −1` counts, the header, the agent chooser, tool steps.
+- `{typography.label}` (monospace) for the nerdy bits: file names, `+4 −1` counts, the header, tool steps.
 - `{typography.code}` (monospace) for code and diffs.
 - Text scales with Android's font-size setting; nothing truncates important text at the largest size.
 
@@ -147,7 +147,7 @@ Small corners: `{rounded.sm}` for buttons and chips, `{rounded.md}` for cards, s
 
 - **Header** — agent icon left, project name, live-change count, ☰ right; `{typography.label}`.
 - **Agent icon** — a small pixel creature of Omnod's own in `{colors.accent}`: it bobs while the agent works and sits still while the agent waits. One sprite for every agent in the alpha; E07 adds the yellow glow.
-- **Prompt bar** — agent chooser in `{colors.accent}`, a framed text field, the mic; every part at least `{spacing.touch}` tall.
+- **Prompt bar** — a framed text field, the mic and an ↑ send icon in `{colors.accent}`; every part at least `{spacing.touch}` tall. The agent is chosen in the agent quick view, not here.
 - **Messages** — the user's in an `{colors.accent}` frame with `{colors.ink-strong}` text; the agent's in a `{colors.border-frame}` frame.
 - **Tool step** — one monospace line in `{colors.ink-secondary}`, such as `▸ edit header.css`.
 - **Permission or question card** — 2px `{colors.status-waiting}` frame, what the agent wants in plain words, then Allow and Deny side by side.

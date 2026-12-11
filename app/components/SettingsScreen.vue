@@ -1,0 +1,109 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+
+const awake = useKeepAwake()
+const full = useFullscreen()
+const app = useInstall()
+const showHow = ref(false)
+
+// What this browser reports about installing, so a missing offer can be explained.
+const checks = ref<{ name: string, ok: boolean }[]>([])
+async function runChecks() {
+  const secure = window.isSecureContext
+  const sw = 'serviceWorker' in navigator
+  let reg: ServiceWorkerRegistration | undefined
+  try { reg = sw ? await navigator.serviceWorker.getRegistration() : undefined } catch { reg = undefined }
+  const worker = reg?.active ?? reg?.waiting ?? reg?.installing
+  let manifest = false
+  try { manifest = (await fetch('/manifest.webmanifest', { cache: 'no-store' })).ok } catch { manifest = false }
+  checks.value = [
+    { name: 'secure page', ok: secure },
+    { name: `service worker registered${app.state.swError ? ': ' + app.state.swError : ''}`, ok: !!reg },
+    { name: `service worker state: ${worker?.state ?? 'none'}`, ok: worker?.state === 'activated' },
+    { name: 'service worker in control', ok: sw && !!navigator.serviceWorker.controller },
+    { name: 'manifest loads', ok: manifest },
+    { name: 'browser offered install', ok: app.state.canPrompt },
+  ]
+}
+onMounted(() => {
+  runChecks()
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('controllerchange', runChecks)
+  setTimeout(runChecks, 3000)
+})
+
+async function addToHome() {
+  if (!(await app.install())) showHow.value = true
+}
+</script>
+
+<template>
+  <section class="picker settings" aria-labelledby="settings-title">
+    <h1 id="settings-title">Settings</h1>
+    <label class="setting">
+      <span>
+        Full screen
+        <span class="desc">
+          <template v-if="!full.state.supported">This browser can't go full screen.</template>
+          <template v-else>Hides the browser's bars. Back leaves it; the next tap brings it back.</template>
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        :checked="full.state.on"
+        :aria-checked="full.state.on ? 'true' : 'false'"
+        :disabled="!full.state.supported"
+        @change="full.set(($event.target as HTMLInputElement).checked)"
+      >
+    </label>
+    <label class="setting">
+      <span>
+        Keep screen on
+        <span class="desc">
+          <template v-if="!awake.state.supported">This browser can't keep the screen on.</template>
+          <template v-else>While Omnod is open.</template>
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        :checked="awake.state.on"
+        :aria-checked="awake.state.on ? 'true' : 'false'"
+        :disabled="!awake.state.supported"
+        @change="awake.set(($event.target as HTMLInputElement).checked)"
+      >
+    </label>
+    <div class="setting">
+      <span>
+        Home screen
+        <span class="desc">
+          <template v-if="app.state.installed">Omnod is on your home screen.</template>
+          <template v-else-if="showHow">Your browser didn't offer to install it. Open its ⋮ menu and choose Install app or Add to Home screen.</template>
+          <template v-else>Open Omnod as its own full-screen app.</template>
+        </span>
+      </span>
+      <button v-if="!app.state.installed" class="btn primary add" aria-label="Add Omnod to the home screen" @click="addToHome">Add</button>
+    </div>
+    <details v-if="!app.state.installed && checks.length" class="checks">
+      <summary>Install check</summary>
+      <ul>
+        <li v-for="c in checks" :key="c.name">{{ c.ok ? '✓' : '✗' }} {{ c.name }}</li>
+      </ul>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.setting {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  min-height: var(--touch); padding: var(--s2) var(--s3);
+  border: 1px solid var(--border-frame); border-radius: var(--r-md);
+  background: var(--surface-raised); color: var(--ink-strong);
+}
+.desc { display: block; color: var(--ink-secondary); font-size: 0.875rem; }
+.checks { color: var(--ink-secondary); font: 0.8125rem/1.5 var(--font-mono); }
+.checks summary { min-height: var(--touch); display: flex; align-items: center; color: var(--ink-primary); }
+.checks ul { margin: 0; padding-left: var(--s3); list-style: none; }
+.add { flex: none; padding: 0 var(--s4); }
+input[type="checkbox"] { width: 28px; height: 28px; accent-color: var(--accent); flex: none; }
+</style>

@@ -7,7 +7,8 @@ for **any Linux**. You tell the agent what you want, watch it work, read what it
 and nod the good changes through. When fixing a line yourself is quicker than
 asking, you can do that too.
 
-> **Status: idea stage.** There is no code yet. This repository holds the plan.
+> **Status: early alpha.** Ask Claude Code from the phone and tap to approve
+> works; diffs, review and the other agents are still to come.
 > Ideas and feedback are welcome in [issues](../../issues).
 
 ## Why
@@ -111,6 +112,26 @@ The smallest version worth using:
 
 Everything else (language servers, git sheets, themes, multiple agents) comes
 after that loop feels good with one thumb.
+
+## Run it
+
+Needs Node.js and [Claude Code](https://claude.com/claude-code) on `PATH`,
+signed in with your own account (Omnod never installs it or touches your login).
+
+```sh
+npm install
+npm run build && npm start      # or: node bin/omnod.mjs --port 4917
+```
+
+The server listens on `127.0.0.1` only and refuses anything that is not this
+machine. Once it is listening it opens `http://localhost:4917/` for you: on
+Omnihome through Android's browser (or the installed app), elsewhere with
+`xdg-open`. Pass `--no-open` (or set `OMNOD_NO_OPEN=1`) to only print the URL.
+In Chrome, "Install app" adds Omnod to the home screen; it then opens full
+screen. Projects are the folders in `OMNOD_PROJECTS`, else `~/code`, else `~`.
+
+`npm test` runs the unit tests and, after a build, an end-to-end test against
+a scripted stand-in for `claude`.
 
 ## Install (planned)
 
