@@ -2,8 +2,8 @@
 
 **Review and steer your coding agent from your phone, with a thumb.**
 
-Omnod is a touch-first cockpit for AI-written code, made as an **Arch Linux
-app**. You tell the agent what you want, watch it work, read what it changed,
+Omnod is a touch-first cockpit for AI-written code, written in TypeScript
+for **any Linux**. You tell the agent what you want, watch it work, read what it changed,
 and nod the good changes through. When fixing a line yourself is quicker than
 asking, you can do that too.
 
@@ -40,7 +40,7 @@ and pinch to zoom.
 ## How it will work
 
 ```
-Phone browser                      Arch Linux (this phone, or a machine you reach)
+Phone browser                      Linux (this phone, or a machine you reach)
 +--------------------------+       +------------------------------------+
 | Omnod UI                 |       | Omnod server                       |
 |  - CodeMirror 6 viewer   |  <--> |  - project files                   |
@@ -50,10 +50,11 @@ Phone browser                      Arch Linux (this phone, or a machine you reac
                                    +------------------------------------+
 ```
 
-- **An Arch Linux app.** The server, the agent and the launcher entry run on
-  Arch Linux, on `x86_64` and `aarch64`: the Arch guest on an
-  [Omnihome](https://github.com/adrian-burlacu-software/omnihome) phone, an
-  [Omarchy](https://omarchy.org) laptop, or any Arch machine.
+- **Pure Node.js, on any Linux.** The server is TypeScript on Node.js and
+  depends on no particular distribution, on `x86_64` and `aarch64`: the Linux
+  guest on an [Omnihome](https://github.com/adrian-burlacu-software/omnihome)
+  phone, an [Omarchy](https://omarchy.org) laptop, a Debian server or a
+  Raspberry Pi. macOS should work too.
 - **Its interface opens in a browser**, so on a phone Android's own keyboard,
   dictation, autocorrect and selection handles just work. The launcher entry
   opens it like an app.
@@ -82,10 +83,10 @@ Android phone's home screen. With coding agents running on the phone itself,
 reviewing and steering the agent from the phone turned out to be the real use
 case. Omnod is the tool shaped for that.
 
-It's built for Arch Linux and meant to feel at home on Omnihome and Omarchy,
-following the Omarchy theme colors. Since the interface is a web page, you can
-also use it from any phone browser that can reach an Omnod server, for example
-one running on your Arch laptop.
+It runs on any Linux and is meant to feel especially at home on Omnihome and
+Omarchy, following the Omarchy theme colors. Since the interface is a web page,
+you can also use it from any phone browser that can reach an Omnod server, for
+example one running on your laptop.
 
 **Why "Omnod":** you *nod* the agent's work through, and the *Om-* places it in
 the family alongside Omarchy, Omnihome and friends.
@@ -105,8 +106,15 @@ after that loop feels good with one thumb.
 
 ## Install (planned)
 
-Omnod will be packaged for Arch Linux and published on the
-[AUR](https://aur.archlinux.org/) as `omnod`:
+Omnod will be published on npm as `omnod`, with prebuilt binaries for its
+one native part (the terminal), so it installs on any Linux with Node.js:
+
+```sh
+npm install -g omnod    # or try it without installing: npx omnod
+```
+
+Arch and Omarchy users will also get an [AUR](https://aur.archlinux.org/)
+package:
 
 ```sh
 yay -S omnod
