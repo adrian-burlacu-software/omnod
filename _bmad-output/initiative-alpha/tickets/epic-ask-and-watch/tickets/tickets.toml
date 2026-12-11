@@ -1,0 +1,57 @@
+# Ask and watch: stories in build order.
+
+[[entry]]
+id = 4
+type = "spike"
+title = "Structured mode under proot"
+description = "Answers whether Node.js can drive Claude Code's stream-json mode, with permission requests over stdio, inside Omnihome's proot on the phone. Story 1 waits on the answer."
+verify = "A small Node.js script on the phone sends a prompt, receives streamed events, answers one permission request and interrupts a turn; findings are recorded in the spike file."
+covers = ["E01-REQ-03", "E01-REQ-05", "E01-REQ-14"]
+invariants = ["INV-6", "INV-9"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 1
+type = "story"
+title = "Ask Claude Code from the phone and tap to approve"
+description = "On the spike's proven protocol, from the phone's browser the user picks a project, asks for a change, watches it live and answers permission requests by tap. It builds the app's base that later stories and epics reuse."
+verify = "On the phone, in a mode that asks before edits, ask Claude Code to create a file; allow its write by tap and the file exists; deny it and nothing is written."
+covers = ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-04", "E01-REQ-05", "E01-REQ-06", "E01-REQ-07"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-5", "INV-6", "INV-8", "INV-9"]
+after = [4]
+unknown = "Waits on the phone layout (OQ-4) from UX design in a fresh chat; its DESIGN and EXPERIENCE files join references and context."
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Steer the session"
+description = "On story 1's base, the user steers a running session from the phone with allow all, dictation, project file attachments, modes with auto as the default, the model chooser, stop and slash commands, and sees whether the agent is working or waiting."
+verify = "On the phone, dictate a prompt with a file attached, switch the mode and model, stop a turn midway, run a slash command, and watch the working/waiting state change."
+covers = ["E01-REQ-08", "E01-REQ-09", "E01-REQ-10", "E01-REQ-11", "E01-REQ-12", "E01-REQ-13", "E01-REQ-14", "E01-REQ-15", "E01-REQ-16"]
+okrs = ["OKR-1"]
+invariants = ["INV-1", "INV-2"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Pick up where you left off"
+description = "On story 1's base, after Omnod restarts, the user sees the project's earlier sessions and resumes one, and the agent continues that conversation."
+verify = "Start a session, restart Omnod, resume the session, and ask about the earlier exchange; the agent remembers it."
+covers = ["E01-REQ-17", "E01-REQ-18"]
+okrs = ["OKR-1"]
+invariants = ["INV-6"]
+after = [1, 2]
+hitl = false
+risk = "medium"
+refine = true
