@@ -186,6 +186,21 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       hub.send(peer, { t: m.t, rid: typeof m.rid === 'number' ? m.rid : undefined, ...r })
       break
     }
+    case 'save': {
+      // Story 3.3 (E03-REQ-06..08): a hand edit, checked against the text it started from (INV-4).
+      // Always a reply, even when the save fails: the phone's Save waits for it.
+      const root = currentProjectPath()
+      let r: Awaited<ReturnType<typeof saveMessage>>
+      try {
+        r = await saveMessage(root, m)
+      } catch {
+        r = { ok: false, message: 'The file could not be saved.' }
+      }
+      // The agent hears about it while it works, or with the next message (the user, 2026-12-12).
+      if (r.ok && r.changed !== false && typeof m.path === 'string' && currentProjectPath() === root) currentSession()?.noteHandEdit(m.path)
+      hub.send(peer, { t: 'save', rid: typeof m.rid === 'number' ? m.rid : undefined, path: typeof m.path === 'string' ? m.path : '', ...r })
+      break
+    }
     case 'recheck':
       refreshAgent(true).then(() => hub.send(peer, helloMessage()))
       break

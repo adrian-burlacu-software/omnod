@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { ClaudeSession, CLAUDE_ARGS, type Wire } from '../server/utils/session'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ClaudeSession, CLAUDE_ARGS, HAND_EDIT_QUIET_MS, type Wire } from '../server/utils/session'
 
 const FAKE = new URL('./fake-claude.mjs', import.meta.url).pathname
 const live: ClaudeSession[] = []
@@ -207,5 +207,88 @@ describe('ClaudeSession against the fake CLI', () => {
     s.prompt('signout')
     await until(() => !s.busy)
     expect(wire.some(w => w.t === 'signed_out')).toBe(true)
+  })
+})
+
+// Story 3.3: the agent hears about hand edits only while it works, after the saves are quiet for
+// about 10 s; idle, the note waits for the next message. Never a turn of its own.
+describe('the hand-edit note (fake timers, fake CLI)', () => {
+  /** Polls without setTimeout (it is faked here). */
+  const settle = async (cond: () => boolean, ms = 8000) => {
+    const end = Date.now() + ms
+    while (!cond()) {
+      if (Date.now() > end) throw new Error('timed out')
+      await new Promise(r => setImmediate(r))
+    }
+  }
+  const userOut = () => join(mkdtempSync(join(tmpdir(), 'omnod-user-')), 'user.json')
+  const told = (s: ClaudeSession) => s.items.filter(i => i.k === 'step' && i.text.startsWith('told Claude')).map(i => (i as any).text)
+  afterEach(() => { vi.useRealTimers(); delete process.env.FAKE_CLAUDE_USER_OUT })
+
+  it('mid-turn: two saves 3 s apart, then 10 s quiet: one note naming both reaches the agent', async () => {
+    const out = userOut()
+    process.env.FAKE_CLAUDE_USER_OUT = out
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { s } = make()
+    await settle(() => s.models.length > 0)
+    s.prompt('long')
+    await settle(() => existsSync(out) && readFileSync(out, 'utf8').includes('long'))
+    s.noteHandEdit('a.ts')
+    vi.advanceTimersByTime(3000)
+    s.noteHandEdit('b.ts')
+    vi.advanceTimersByTime(HAND_EDIT_QUIET_MS - 1)
+    expect(told(s)).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(told(s)).toEqual(['told Claude: edited by hand a.ts, b.ts'])
+    await settle(() => readFileSync(out, 'utf8').includes('b.ts'))
+    const sent = JSON.parse(readFileSync(out, 'utf8'))
+    expect(sent).toMatch(/a\.ts, b\.ts/)
+    // Joined to the running turn (as the real CLI does): still one turn, still busy.
+    expect(s.busy).toBe(true)
+    expect(s.pendingHandEdits).toEqual([])
+    s.interrupt()
+    await settle(() => !s.busy)
+  })
+
+  it('the agent ends first: the note waits for the next message, which carries it', async () => {
+    const out = userOut()
+    process.env.FAKE_CLAUDE_USER_OUT = out
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { s } = make()
+    await settle(() => s.models.length > 0)
+    s.prompt('long')
+    await settle(() => existsSync(out))
+    s.noteHandEdit('a.ts')
+    s.interrupt()
+    await settle(() => !s.busy)
+    vi.advanceTimersByTime(HAND_EDIT_QUIET_MS * 3)
+    expect(told(s)).toEqual([])
+    expect(s.pendingHandEdits).toEqual(['a.ts'])
+    expect(s.prompt('say ok')).toBe(true)
+    await settle(() => readFileSync(out, 'utf8').includes('say ok'))
+    const content = JSON.parse(readFileSync(out, 'utf8'))
+    expect(content[0].text).toMatch(/edited these files by hand.*a\.ts/)
+    expect(content[1]).toEqual({ type: 'text', text: 'say ok' })
+    expect(told(s)).toEqual(['told Claude: edited by hand a.ts'])
+    expect(s.pendingHandEdits).toEqual([])
+  })
+
+  it('idle: no turn starts; the next message carries the note', async () => {
+    const out = userOut()
+    process.env.FAKE_CLAUDE_USER_OUT = out
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { s, wire } = make()
+    await settle(() => s.models.length > 0)
+    s.noteHandEdit('src/x.ts')
+    vi.advanceTimersByTime(HAND_EDIT_QUIET_MS * 3)
+    expect(existsSync(out)).toBe(false)
+    expect(s.busy).toBe(false)
+    expect(wire.some(w => w.t === 'busy')).toBe(false)
+    s.prompt('say ok')
+    await settle(() => existsSync(out))
+    const content = JSON.parse(readFileSync(out, 'utf8'))
+    expect(content.map((c: any) => c.type)).toEqual(['text', 'text'])
+    expect(content[0].text).toMatch(/src\/x\.ts/)
+    await settle(() => !s.busy)
   })
 })

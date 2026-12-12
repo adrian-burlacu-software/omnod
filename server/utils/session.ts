@@ -33,6 +33,20 @@ export function claudeArgs(o: { mode?: string, model?: string | null, resumeId?:
   return args
 }
 
+/**
+ * How long the user's saves must be quiet, mid-turn, before the agent hears about them (the user,
+ * 2026-12-12: about 10 s).
+ */
+export const HAND_EDIT_QUIET_MS = 10_000
+
+/** The note naming hand-edited files; `working`: sent into a running turn. */
+export function handEditNote(paths: string[], working: boolean): string {
+  const list = paths.join(', ')
+  return working
+    ? `[Omnod] While you were working, the user edited these files by hand and saved them: ${list}. Read them again before changing them.`
+    : `[Omnod] Since your last turn, the user edited these files by hand and saved them: ${list}. Read them again before changing them.`
+}
+
 /** A prompt attachment: a project file already read and checked (see attach.ts). */
 export interface Attachment { path: string, text: string }
 
@@ -185,6 +199,9 @@ export class ClaudeSession extends EventEmitter {
   /** The last counts seen for each live change card, by item id. */
   private liveCounts = new Map<number, ChangeCounts>()
   private currentText: number | null = null
+  /** Story 3.3: files the user saved by hand that the agent has not heard about yet, in order. */
+  private handEdits: string[] = []
+  private handTimer: ReturnType<typeof setTimeout> | null = null
   private stopping = false
   private interrupting = false
   private interrupts = 0
@@ -463,6 +480,41 @@ export class ClaudeSession extends EventEmitter {
   }
 
   /**
+   * Story 3.3: the user saved `path` by hand. While the agent works, the note goes into its running
+   * turn once the saves have been quiet for HAND_EDIT_QUIET_MS; while it is idle, the note waits for
+   * the user's next message. Never starts a turn by itself.
+   */
+  noteHandEdit(path: string) {
+    if (!this.handEdits.includes(path)) this.handEdits.push(path)
+    if (this.handTimer) { clearTimeout(this.handTimer); this.handTimer = null }
+    if (this.busy) this.armHandNote()
+  }
+
+  /** The paths waiting to be told (tests). */
+  get pendingHandEdits(): readonly string[] { return this.handEdits }
+
+  private armHandNote() {
+    this.handTimer = setTimeout(() => {
+      this.handTimer = null
+      this.sendHandNote()
+    }, HAND_EDIT_QUIET_MS)
+    this.handTimer.unref?.()
+  }
+
+  /**
+   * Sends the note into the running turn. Checked against Claude Code 2.1.346: a `user` message
+   * sent mid-turn joins that turn (the agent reads it at its next step) and the turn still ends
+   * with one `result`, so it is not counted as a turn. Idle by then: it waits for the next prompt.
+   */
+  private sendHandNote() {
+    if (!this.handEdits.length || !this.busy || !this.alive || this.starting) return
+    const paths = this.handEdits
+    if (!this.send({ type: 'user', message: { role: 'user', content: handEditNote(paths, true) } })) return
+    this.handEdits = []
+    this.push({ k: 'step', id: newId(), text: `told Claude: edited by hand ${paths.join(', ')}` })
+  }
+
+  /**
    * Sends a turn. Slash commands go unchanged as the text. Attachments follow the text as one
    * `<file path="…">` text block each; the stream shows only their names.
    */
@@ -473,13 +525,22 @@ export class ClaudeSession extends EventEmitter {
     this.currentText = null
     this.lastError = ''
     this.lastStderr = ''
-    const content = attachments.length
-      ? [{ type: 'text', text: t }, ...attachments.map(a => ({ type: 'text', text: `<file path="${a.path.replace(/"/g, '&quot;')}">\n${a.text}\n</file>` }))]
+    // Story 3.3: hand edits the agent has not heard about go first, as their own text block.
+    const hand = this.handEdits.length ? this.handEdits : null
+    const files = attachments.map(a => ({ type: 'text', text: `<file path="${a.path.replace(/"/g, '&quot;')}">\n${a.text}\n</file>` }))
+    const content = attachments.length || hand
+      ? [...(hand ? [{ type: 'text', text: handEditNote(hand, false) }] : []), { type: 'text', text: t }, ...files]
       : t
     const item: Item = { k: 'user', id: newId(), text: t }
     if (attachments.length) item.files = attachments.map(a => a.path)
     this.push(item)
     if (!this.send({ type: 'user', message: { role: 'user', content } })) return false
+    if (hand) {
+      // Said in chat only once the note has gone.
+      this.push({ k: 'step', id: newId(), text: `told Claude: edited by hand ${hand.join(', ')}` })
+      this.handEdits = []
+      if (this.handTimer) { clearTimeout(this.handTimer); this.handTimer = null }
+    }
     this.turns++
     this.turnNo++
     this.emitWire({ t: 'busy', busy: true })
@@ -627,6 +688,8 @@ export class ClaudeSession extends EventEmitter {
           this.push({ k: 'note', id: newId(), text: this.lastError, tone: 'error' })
         }
         this.interrupting = false
+        // The agent ended first: an unsent hand-edit note waits for the next message.
+        if (!this.busy && this.handTimer) { clearTimeout(this.handTimer); this.handTimer = null }
         if (!this.busy) this.freezeSoon()
         this.emitWire({ t: 'busy', busy: this.busy })
         if (turnEnded) this.emit('turn_end')
@@ -709,6 +772,7 @@ export class ClaudeSession extends EventEmitter {
     }
     this.turns = 0
     this.inflight.clear()
+    if (this.handTimer) { clearTimeout(this.handTimer); this.handTimer = null }
     this.freezeSoon()
     if (!this.stopping && !this.gone) {
       if (wasWorking) {

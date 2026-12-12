@@ -29,6 +29,8 @@ export interface ChangedFile {
   binary?: true
   /** it changed at the last poll */
   changing?: true
+  /** the user's own hand edit that could not be staged on its own (story 3.3): tagged "yours" */
+  yours?: true
 }
 
 /**
@@ -391,6 +393,11 @@ export class ChangeWatcher extends EventEmitter {
   private subs = new Map<string, { peer: HubPeer, path: string, sig: string | null, pending: boolean }>()
   /** Paths Omnod itself is writing (a nod, an undo), with a count: polls do not report them as fresh. */
   private held = new Map<string, number>()
+  /**
+   * Hand edits saved but not staged (story 3.3), by path, with the file's signature once a poll has
+   * seen it (null until then). The tag goes when the file is nodded, changes again, or leaves the list.
+   */
+  private yours = new Map<string, string | null>()
   /** The cap on git's status output; over it the list is `tooMany`. A knob for the tests. */
   statusMaxBytes: number | undefined = undefined
   /** Runs after every poll with the project polled: the file view's live resend (tree.ts). */
@@ -436,6 +443,12 @@ export class ChangeWatcher extends EventEmitter {
     }
   }
 
+  /** Tags `path` as the user's own unstaged edit (on), or drops the tag (off). */
+  setYours(path: string, on: boolean) {
+    if (on) this.yours.set(path, null)
+    else this.yours.delete(path)
+  }
+
   /** The last list sent, for the hello; null until the first poll of this project. */
   snapshot(): ChangesState | null { return this.state }
 
@@ -450,6 +463,7 @@ export class ChangeWatcher extends EventEmitter {
     this.sigs.clear()
     this.baseline = true
     this.subs.clear()
+    this.yours.clear()
     this.emit('root', root)
     this.sync()
   }
@@ -570,8 +584,17 @@ export class ChangeWatcher extends EventEmitter {
       } else if (!this.baseline && this.sigs.get(f.path) === sig) {
         stable.push({ ...f, sig })
       }
+      if (this.yours.has(f.path)) {
+        const seen = this.yours.get(f.path)
+        // First seen while Omnod holds its own write: that signature is the user's save.
+        if (seen === null || seen === undefined) { if (this.held.has(f.path)) this.yours.set(f.path, sig) }
+        else if (seen !== sig && !this.held.has(f.path)) this.yours.delete(f.path)
+        if (this.yours.has(f.path)) f.yours = true
+      }
       return f
     })
+    // A tagged file no longer listed (accepted, committed, put back) loses its tag.
+    for (const p of [...this.yours.keys()]) if (!next.has(p) && !this.held.has(p)) this.yours.delete(p)
     this.sigs = next
     this.baseline = false
     files.sort((x, y) => treeOrder(x.path, y.path))

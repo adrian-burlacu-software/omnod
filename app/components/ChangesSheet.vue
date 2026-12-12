@@ -31,14 +31,19 @@ onMounted(() => nextTick(() => title.value?.focus({ preventScroll: true })))
     <p v-else-if="!changes.files.length" class="status-line wait">No changes since the last review</p>
     <ul v-else class="plist clist" aria-label="Changed files">
       <li v-for="f in changes.files" :key="f.path">
-        <button :aria-label="`${f.path}: ${changeWords(f)}. Open diff`" @click="emit('open', f.path)">
+        <button :aria-label="`${f.path}: ${changeWords(f)}${f.yours ? ', your edit' : ''}. Open diff`" @click="emit('open', f.path)">
           <span class="cfile">
             <span class="cname">{{ baseName(f.path) }}</span>
             <span v-if="dirName(f.path)" class="cdir">{{ dirName(f.path) }}</span>
           </span>
+          <span v-if="f.yours" class="cyours">yours</span>
           <ChangeCounts :file="f" />
         </button>
       </li>
     </ul>
   </aside>
 </template>
+
+<style scoped>
+.cyours { flex: none; margin-left: auto; padding: 0 var(--s1); border: 1px solid var(--border-frame); border-radius: var(--r-sm); color: var(--ink-secondary); font: 0.75rem/1.4 var(--font-mono); }
+</style>

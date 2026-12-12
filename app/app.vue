@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The Chat surface (EXPERIENCE.md option E, alpha scope): header, stream, cards, prompt bar, project picker.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { sameMoment, type ChangeMoment } from '~/composables/useOmnod'
+import { isDirty, sameMoment, type ChangeMoment } from '~/composables/useOmnod'
 
 type View = 'chat' | 'projects' | 'sessions' | 'settings'
 type Go = View | 'changes' | 'files' | 'search'
@@ -178,8 +178,21 @@ function showFile(path: string) {
   if (isOverlay(t)) st.pop()
   navigate(t?.k === 'file' ? [...st.slice(0, -1), { k: 'file', path }] : [...st, { k: 'file', path }])
 }
+/** Open files with unsaved hand edits (story 3.3): their tabs are marked. */
+const dirtyFiles = computed(() => Object.values(s.drafts).filter(isDirty).map(d => d.path))
+/** A tab with unsaved edits closes on the second ✕ only, which discards them (never silently). */
+let confirmClose: { path: string, at: number } | null = null
 /** E03-REQ-03: closing the showing tab shows its neighbour; closing the last returns to chat. */
 function closeFile(path: string) {
+  if (isDirty(s.drafts[path])) {
+    if (!confirmClose || confirmClose.path !== path || Date.now() - confirmClose.at > 8000) {
+      confirmClose = { path, at: Date.now() }
+      omnod.note(`Unsaved edits in ${path.split('/').pop()}. Tap ✕ again to discard them.`)
+      return
+    }
+    confirmClose = null
+  }
+  omnod.discardDraft(path)
   const showing = s.filePath === path
   const next = omnod.closeFile(path)
   if (!showing) return
@@ -211,7 +224,13 @@ function go(v: Go) {
   else navigate([{ k: v }])
 }
 
+/** Story 3.3: another project while hand edits are unsaved asks first; switching keeps them under their project. */
+function leaveEdits(): boolean {
+  const n = omnod.dirtyCount()
+  return !n || window.confirm(`Unsaved edits in ${n} ${n === 1 ? 'file' : 'files'}. Switch anyway?`)
+}
 function pick(path: string) {
+  if (path !== s.project?.path && !leaveEdits()) return
   omnod.clearNotice()
   omnod.open(path)
 }
@@ -378,7 +397,7 @@ function onGo(v: Go | (() => void)) {
       :create-error="s.createError?.text ?? ''"
       @pick="pick"
       @recheck="omnod.recheck()"
-      @create="name => { omnod.clearNotice(); omnod.createProject(name) }"
+      @create="name => { if (!leaveEdits()) return; omnod.clearNotice(); omnod.createProject(name) }"
       @edit-name="omnod.clearCreateError()"
     />
     <SessionList
@@ -452,9 +471,19 @@ function onGo(v: Go | (() => void)) {
       :file="s.file"
       :line="screen?.k === 'file' && screen.path === s.filePath ? screen.line : undefined"
       :files="s.openFiles"
+      :draft="s.drafts[s.filePath] ?? null"
+      :dirty="dirtyFiles"
       @back="back"
       @select="showFile"
       @close="closeFile"
+      @edit="omnod.startEdit"
+      @text="omnod.setDraftText"
+      @stop-edit="omnod.stopEdit"
+      @save="omnod.save"
+      @discard="omnod.discardDraft"
+      @keep-mine="omnod.keepMine"
+      @take-theirs="omnod.takeTheirs"
+      @back-to-editing="omnod.backToEditing"
     />
     <!-- Sheets open over the screen under them (EXPERIENCE.md, Stacking). -->
     <ChangesSheet

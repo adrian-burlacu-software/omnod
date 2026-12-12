@@ -81,6 +81,9 @@ export function gitWrite(cwd: string, args: string[], o: { input?: Buffer | stri
 /** Splits git's `-z` output into its NUL-separated fields. */
 export const splitNul = (s: string) => s.split('\0').filter(Boolean)
 
+/** Why a path is refused: it leaves the open project (by `..`, or a link pointing out). */
+export const OUTSIDE = 'Outside the project'
+
 /** A relative path (as git prints it, or as the phone sends it) that stays inside the project: no `..`, not absolute. */
 export const pathInside = (p: string) => !!p && !isAbsolute(p) && !p.includes('\0') && !p.split(/[\\/]/).includes('..')
 

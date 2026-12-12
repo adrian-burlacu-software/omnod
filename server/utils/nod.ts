@@ -13,6 +13,7 @@ import { Text } from '@codemirror/state'
 import { Chunk } from '@codemirror/merge'
 import { gitWrite, indexEntry, pathInside } from './git'
 import { changeWatcher, sha1, hashEntry, hashFileBytes, hashWorking, readStaged, readWorking } from './changes'
+import { atomicWrite, serialWrite } from './save'
 
 export const STALE_TEXT = 'The file changed. Here is the new diff.'
 /** How long a reject's undo copy is kept: the phone shows Undo for about 8 s. */
@@ -144,19 +145,6 @@ async function snapshot(full: string): Promise<Before | 'too-big' | null> {
   } catch { return null }
 }
 
-/** Writes a file whole or not at all: a temp file beside it, then a rename. Keeps `mode`. */
-async function atomicWrite(full: string, bytes: Buffer, mode: number) {
-  const tmp = join(dirname(full), `.${basename(full)}.omnod-${randomUUID().slice(0, 8)}`)
-  try {
-    await fsp.writeFile(tmp, bytes, { mode })
-    await fsp.chmod(tmp, mode)
-    await fsp.rename(tmp, full)
-  } catch (e) {
-    await fsp.rm(tmp, { force: true }).catch(() => {})
-    throw e
-  }
-}
-
 async function putBack(full: string, before: Before) {
   if (before.kind === 'none') { await fsp.rm(full, { force: true }); return }
   if (before.kind === 'link') {
@@ -179,20 +167,14 @@ function keepUndo(root: string, path: string, before: Before, after: string, wha
 const gitFailed = (r: { stderr: string }) =>
   /index\.lock/.test(r.stderr) ? 'Git is busy. Try again in a moment.' : `Git refused: ${(r.stderr.split('\n')[0] || 'unknown error').slice(0, 200)}`
 
-/** One nod at a time, whoever sends it: two at once could both pass the stale check. */
-let queue: Promise<unknown> = Promise.resolve()
-function serial<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn)
-  queue = run.catch(() => {})
-  return run
-}
+// One write to a working file or the index at a time, nods and saves alike (save.ts `serialWrite`).
 
 /**
  * Accepts or rejects a whole file or one change in it (E02-REQ-05/06/08/09). `prefix` is the
  * project's path in its repo. Refuses, writing nothing, when the file moved on (E02-REQ-10).
  */
 export function nodFile(root: string, prefix: string, req: NodRequest): Promise<NodResult> {
-  return serial(() => nodNow(root, prefix, req))
+  return serialWrite(() => nodNow(root, prefix, req))
 }
 
 async function nodNow(root: string, prefix: string, req: NodRequest): Promise<NodResult> {
@@ -275,7 +257,7 @@ async function nodNow(root: string, prefix: string, req: NodRequest): Promise<No
  * exactly as the reject left it. The undo copy is dropped either way.
  */
 export function undoReject(root: string, token: unknown): Promise<NodResult & { path?: string }> {
-  return serial(async () => {
+  return serialWrite(async () => {
     const u = typeof token === 'string' ? undos.get(token) : undefined
     if (!u || u.root !== root) return { ok: false, message: 'Too late to undo.' }
     undos.delete(token as string)
@@ -312,6 +294,8 @@ export async function nodMessage(m: any): Promise<NodResult> {
   changeWatcher.hold([req.path])
   try {
     const r = await nodFile(proj.root, proj.prefix, req)
+    // A nodded hand edit is no longer only "yours" (story 3.3).
+    if (r.ok) changeWatcher.setYours(req.path, false)
     await changeWatcher.refresh([req.path])
     return r
   } finally {

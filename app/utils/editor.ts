@@ -4,7 +4,8 @@
 // so the reader's place stays put.
 import type { Extension } from '@codemirror/state'
 import { EditorState, StateEffect, StateField } from '@codemirror/state'
-import { Decoration, EditorView, lineNumbers, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, EditorView, keymap, lineNumbers, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { diff as diffTexts } from '@codemirror/merge'
 import { tags as t } from '@lezer/highlight'
@@ -54,6 +55,7 @@ export const ZEBRA_RULE = '.cm-line.cm-zebra:not(.cm-changedLine):not(.cm-hit-li
 const codeTheme = EditorView.theme({
   '&': { color: 'var(--ink-primary)', backgroundColor: 'var(--surface-base)', height: '100%', fontSize: '0.875rem' },
   '&.cm-focused': { outline: 'none' },
+  '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
   '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5' },
   '.cm-content': { padding: '0 0 var(--s4)' },
   '.cm-line': { padding: '0 var(--s2)' },
@@ -101,17 +103,36 @@ export function codeViewOptions(o: CodeViewOptions): Extension[] {
   return [o.wrap ? wrapOn : wrapOff, o.numbers ? lineNumbers() : []]
 }
 
-/** A read-only, themed code view with shaded alternate lines; `label` is its accessible name. Add the language
- * with `codeLanguage` and the reader's options with `codeViewOptions`. */
-export function readOnlyCode(label: string): Extension[] {
+/** Read only: no caret, no keyboard (scrolling never opens it). */
+export const readOnlyMode: Extension = [EditorState.readOnly.of(true), EditorView.editable.of(false)]
+
+/**
+ * Editable (story 3.3, the file view's ✎). Put it and
+ * `readOnlyMode` in one Compartment and reconfigure, so the place and the text stay.
+ */
+export const editMode: Extension = [EditorState.readOnly.of(false), EditorView.editable.of(true)]
+
+/**
+ * Undo history and the basic keys, kept outside the mode's Compartment so undo survives stopping
+ * and starting to edit (the commands do nothing while read-only). Text Omnod puts in itself is
+ * dispatched with `Transaction.addToHistory.of(false)`, so undo never takes it back.
+ */
+export const editHistory: Extension = [history(), keymap.of([...defaultKeymap, ...historyKeymap])]
+
+/** The themed code view with shaded alternate lines, without a mode (`readOnlyMode` or `editMode`). */
+export function codeView(label: string): Extension[] {
   return [
-    EditorState.readOnly.of(true),
-    EditorView.editable.of(false),
     EditorView.contentAttributes.of({ 'aria-label': label }),
     syntaxHighlighting(codeHighlight),
     codeTheme,
     zebraLines,
   ]
+}
+
+/** A read-only, themed code view with shaded alternate lines; `label` is its accessible name. Add the language
+ * with `codeLanguage` and the reader's options with `codeViewOptions`. */
+export function readOnlyCode(label: string): Extension[] {
+  return [readOnlyMode, ...codeView(label)]
 }
 
 /** Line ends as CodeMirror keeps them. */

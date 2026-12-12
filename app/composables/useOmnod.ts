@@ -54,6 +54,8 @@ export interface ChangedFile {
   binary?: boolean
   /** it changed at the last poll */
   changing?: boolean
+  /** the user's own hand edit that could not be staged on its own (story 3.3) */
+  yours?: boolean
 }
 /** `repo: false`: the project is not a git repository. `tooMany`: too many changes to list. */
 export interface Changes { repo: boolean, files: ChangedFile[], tooMany?: boolean }
@@ -62,7 +64,43 @@ export interface TreeEntry { name: string, kind: 'dir' | 'file' | 'link-out' }
 /** A folder's listing, or why it has none ("Can't read this folder"). */
 export type Listing = { entries: TreeEntry[] } | { error: string }
 /** The open file of the file view (E03-REQ-02): its text, or why there is none. */
-export interface OpenFile { path: string, text: string | null, binary?: boolean, deleted?: boolean, note?: string }
+export interface OpenFile {
+  path: string
+  text: string | null
+  binary?: boolean
+  deleted?: boolean
+  note?: string
+  /** story 3.3: the hash of the bytes read (a save's base) and the line ending; absent: read-only */
+  hash?: string
+  eol?: 'lf' | 'crlf'
+  /** shown but not editable, and why ("Mixed line endings: read-only here") */
+  readonly?: string
+}
+/** The base of a file that is gone (Keep mine over a deletion): the server writes it back. */
+export const NO_FILE = 'none'
+/**
+ * A hand edit in progress (story 3.3), per file, kept while Omnod is open. `base`: the hash of the
+ * disk text it started from, which Save is checked against (INV-4); `original`: that text, as the
+ * editor has it, so an unchanged draft is not "unsaved". `editing`: the editor takes typing.
+ * `diskChanged`: the file on disk moved on from `base` (not poured into the editor). `conflict`: a
+ * refused save, the disk's version to show beside the user's (null text: binary, too large or gone).
+ */
+export interface Draft {
+  path: string
+  base: string
+  eol: 'lf' | 'crlf'
+  original: string
+  text: string
+  editing: boolean
+  saving: boolean
+  diskChanged: boolean
+  /** the base is a disk version shown as a conflict that can't be edited (binary, too large, mixed): Save keeps mine over it */
+  keep?: boolean
+  conflict: { text: string | null, hash: string, deleted?: boolean } | null
+}
+/** A draft with edits not saved yet. */
+export const isDirty = (d: Draft | undefined | null) => !!d && d.text !== d.original
+export interface SaveReply { ok: boolean, message?: string, hash?: string, conflict?: { text: string | null, hash: string }, deleted?: boolean, yours?: boolean }
 /** One matching line of a text search (E03-REQ-05): 1-based `line`, the line cut around the match. */
 export interface SearchHit { path: string, line: number, text: string }
 /**
@@ -176,6 +214,8 @@ interface State {
   /** the file showing in the file view, and its text once it arrives */
   filePath: string | null
   file: OpenFile | null
+  /** story 3.3: hand edits by path; they stay while Omnod is open (a reload asks first) */
+  drafts: Record<string, Draft>
   find: Find
 }
 
@@ -209,6 +249,7 @@ const state = reactive<State>({
   openFiles: [],
   filePath: null,
   file: null,
+  drafts: {},
   find: { nameQuery: '', query: '', files: null, filesState: 'idle', text: null, searching: null, ...savedFindOptions(), folded: {} },
 })
 
@@ -250,7 +291,7 @@ async function loadFindFiles(force = false) {
     if (state.find === f) f.filesState = 'failed'
   }
 }
-const replies = new Map<number, (r: NodReply) => void>()
+const replies = new Map<number, (r: any) => void>()
 
 function showUndo(u: { token: string, what: string } | null) {
   if (undoTimer) { clearTimeout(undoTimer); undoTimer = null }
@@ -272,16 +313,16 @@ function showNodNote(text: string) {
 const REPLY_MS = 20_000
 
 /** Sends a nod or an undo and resolves its reply; a lost connection or no reply resolves as refused. */
-function request(msg: Record<string, unknown>): Promise<NodReply> {
+function request<R extends { ok: boolean, message?: string } = NodReply>(msg: Record<string, unknown>, lost = 'No answer from Omnod. Check the diff.'): Promise<R> {
   const id = ++rid
   return new Promise((done) => {
-    if (!send({ ...msg, rid: id })) { done({ ok: false, message: 'Not connected.' }); return }
+    if (!send({ ...msg, rid: id })) { done({ ok: false, message: 'Not connected.' } as R); return }
     const timer = setTimeout(() => {
       if (!replies.delete(id)) return
-      showNodNote('No answer from Omnod. Check the diff.')
-      done({ ok: false, message: 'No answer from Omnod.' })
+      showNodNote(lost)
+      done({ ok: false, message: 'No answer from Omnod.' } as R)
     }, REPLY_MS)
-    replies.set(id, (r) => { clearTimeout(timer); done(r) })
+    replies.set(id, (r: R) => { clearTimeout(timer); done(r) })
   })
 }
 
@@ -326,6 +367,11 @@ function onMessage(raw: string) {
         state.tree = {}
         state.expanded = {}
         state.openFiles = []
+        // Hand edits belong to their project: unsaved ones are kept under it and come back, with
+        // their tabs, when it is opened again (never dropped silently).
+        stashDrafts(state.project?.path ?? null)
+        state.drafts = takeStash(m.project?.path ?? null)
+        state.openFiles.push(...Object.keys(state.drafts))
         clearFind()
         // The server dropped the old project's open file with it.
         state.filePath = null
@@ -431,7 +477,12 @@ function onMessage(raw: string) {
         state.file = {
           path: m.path, text: typeof m.text === 'string' ? m.text : null,
           ...(m.binary ? { binary: true } : {}), ...(m.deleted ? { deleted: true } : {}), ...(typeof m.note === 'string' ? { note: m.note } : {}),
+          ...(typeof m.hash === 'string' ? { hash: m.hash } : {}), ...(m.eol === 'crlf' || m.eol === 'lf' ? { eol: m.eol } : {}),
+          ...(typeof m.readonly === 'string' ? { readonly: m.readonly } : {}),
         }
+        // Story 3.3: a change on disk is never poured into a draft; the draft is told instead.
+        const d = state.drafts[m.path]
+        if (d) d.diskChanged = (typeof m.hash === 'string' ? m.hash : m.deleted ? NO_FILE : '') !== d.base
       }
       break
     case 'diff':
@@ -471,6 +522,16 @@ function onMessage(raw: string) {
       }
       break
     }
+    case 'save': {
+      const done = replies.get(m.rid)
+      replies.delete(m.rid)
+      done?.({
+        ok: !!m.ok, ...(typeof m.message === 'string' ? { message: m.message } : {}), ...(typeof m.hash === 'string' ? { hash: m.hash } : {}),
+        ...(m.conflict && typeof m.conflict === 'object' && typeof m.conflict.hash === 'string' ? { conflict: { text: typeof m.conflict.text === 'string' ? m.conflict.text : null, hash: m.conflict.hash } } : {}),
+        ...(m.deleted ? { deleted: true } : {}), ...(m.yours ? { yours: true } : {}),
+      } satisfies SaveReply)
+      break
+    }
     case 'nod':
     case 'undo': {
       const done = replies.get(m.rid)
@@ -484,6 +545,61 @@ function onMessage(raw: string) {
       break
     }
   }
+}
+
+/** The editor's text: one `\n` per line break, as CodeMirror keeps it. */
+const editorText = (s: string | null) => (s ?? '').replace(/\r\n?/g, '\n')
+
+/** Sends the draft's text, checked against `base`; the reply settles the draft (saved, or a conflict). */
+async function saveDraft(path: string, base: string, keep: boolean): Promise<SaveReply> {
+  const d = state.drafts[path]
+  if (!d || d.saving) return { ok: false }
+  d.saving = true
+  const text = d.text
+  const r = await request<SaveReply>({ t: 'save', path, base, text, eol: d.eol, ...(keep ? { keep: true } : {}) }, 'No answer from Omnod. Your edits are kept.')
+  const now = state.drafts[path]
+  if (now !== d) return r
+  d.saving = false
+  if (r.ok && r.hash) {
+    // Saved: edit mode ends by itself (read-only again, ✎ back, keyboard closed). The view shows the
+    // saved text until the file's own resend, which normally came before this reply.
+    delete state.drafts[path]
+    const f = state.file
+    if (f && f.path === path && f.hash !== r.hash) state.file = { ...f, text, hash: r.hash, deleted: undefined, note: undefined, binary: undefined, readonly: undefined }
+    say(r.yours ? `Saved ${path}. It stays in Changes as yours.` : `Saved ${path}`)
+    if (r.yours) showNodNote(`Saved. ${path.split('/').pop()} stays in Changes, marked yours.`)
+  } else if (r.conflict) {
+    // E03-REQ-08: refused; both versions stay until the user picks.
+    d.conflict = { text: r.conflict.text, hash: r.conflict.hash, ...(r.deleted ? { deleted: true } : {}) }
+    say('The file changed since you started. Both versions are shown.')
+  } else if (r.message) {
+    showNodNote(r.message)
+  }
+  return r
+}
+
+/** Unsaved drafts of projects not showing, by project path: they come back when it is reopened. */
+const stash = new Map<string, Record<string, Draft>>()
+function stashDrafts(project: string | null) {
+  if (!project) return
+  const keep = Object.fromEntries(Object.entries(state.drafts).filter(([, d]) => isDirty(d)).map(([p, d]) => [p, { ...d, editing: false, saving: false }]))
+  if (Object.keys(keep).length) stash.set(project, keep)
+  else stash.delete(project)
+}
+function takeStash(project: string | null): Record<string, Draft> {
+  if (!project) return {}
+  const d = stash.get(project) ?? {}
+  stash.delete(project)
+  return d
+}
+/** Unsaved drafts of the showing project. */
+const dirtyCount = () => Object.values(state.drafts).filter(isDirty).length
+
+/** Story 3.3: leaving the page with unsaved edits asks first. */
+function guardUnload(e: BeforeUnloadEvent) {
+  if (!dirtyCount() && !stash.size) return
+  e.preventDefault()
+  e.returnValue = ''
 }
 
 function connect() {
@@ -538,6 +654,7 @@ export function useOmnod() {
       }
     })
     window.addEventListener('focus', () => { state.themeTick++ })
+    window.addEventListener('beforeunload', guardUnload)
   }
   return {
     state: readonly(state) as Readonly<State>,
@@ -611,6 +728,54 @@ export function useOmnod() {
       return state.openFiles[i] ?? state.openFiles[i - 1] ?? null
     },
     clearNotice: () => { state.notice = '' },
+    /** Story 3.3 ✎: the showing file becomes editable, from its text on disk (or the draft kept). */
+    startEdit: (path: string): boolean => {
+      const d = state.drafts[path]
+      if (d) { d.editing = true; return true }
+      const f = state.file
+      if (!f || f.path !== path || f.text === null || !f.hash) return false
+      const text = editorText(f.text)
+      state.drafts[path] = { path, base: f.hash, eol: f.eol ?? 'lf', original: text, text, editing: true, saving: false, diskChanged: false, conflict: null }
+      return true
+    },
+    /** The editor's text, as typed. */
+    setDraftText: (path: string, text: string) => {
+      const d = state.drafts[path]
+      if (d && d.text !== text) d.text = text
+    },
+    /** ✕ while editing: stops editing; unsaved edits stay (the tab is marked). An unchanged draft goes. */
+    stopEdit: (path: string) => {
+      const d = state.drafts[path]
+      if (!d) return
+      if (isDirty(d) || d.conflict) d.editing = false
+      else delete state.drafts[path]
+    },
+    /** Drops the draft: the file view shows the file on disk again. */
+    discardDraft: (path: string) => { delete state.drafts[path] },
+    /** E03-REQ-06: saves the draft, checked against the text it started from (INV-4). */
+    save: (path: string): Promise<SaveReply> => {
+      const d = state.drafts[path]
+      return d ? saveDraft(path, d.base, !!d.keep) : Promise.resolve({ ok: false })
+    },
+    /** Conflict: Keep mine writes the user's text over the version shown, checked against that version. */
+    keepMine: (path: string): Promise<SaveReply> => {
+      const d = state.drafts[path]
+      return d?.conflict ? saveDraft(path, d.conflict.hash, true) : Promise.resolve({ ok: false })
+    },
+    /** Conflict: Take Claude's drops the user's draft. */
+    takeTheirs: (path: string) => { delete state.drafts[path] },
+    /** Conflict: Back to editing keeps the draft; its base becomes the version shown. */
+    backToEditing: (path: string) => {
+      const d = state.drafts[path]
+      if (!d?.conflict) return
+      d.base = d.conflict.hash
+      d.original = editorText(d.conflict.text)
+      // A version that can't be shown or edited (binary, too large, mixed, gone): Save keeps mine over it.
+      d.keep = d.conflict.text === null
+      d.conflict = null
+      d.diskChanged = false
+      d.editing = true
+    },
     /** Story 3.2: the Files sheet's name box; kept while the sheet is closed. */
     setNameQuery: (q: string) => { state.find.nameQuery = q },
     /** The Search sheet's box; kept while the sheet is closed. */
@@ -660,5 +825,9 @@ export function useOmnod() {
       return request({ t: 'undo', token: u.token })
     },
     dismissUndo: () => showUndo(null),
+    /** How many files of the showing project have unsaved edits (a project switch asks first). */
+    dirtyCount,
+    /** A short line in the toast, as the nods' notes. */
+    note: (text: string) => showNodNote(text),
   }
 }

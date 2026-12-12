@@ -1,11 +1,12 @@
 // Browse and read (story 3.1, E03-REQ-01..03): the project tree one folder at a time, and one open
-// file per phone, resent when it changes. Read-only: never a write to a file or to git.
+// file per phone, resent when it changes. Never a write: saves are save.ts's (story 3.3).
 // Paths stay inside the project by realpath, as the diffs do (readWorking); a link that points out
 // of the project is listed as `link-out` and is never read.
 import { promises as fsp } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { changeWatcher, nameOrder, readWorking } from './changes'
-import { pathInside } from './git'
+import { OUTSIDE, pathInside } from './git'
+import { editableText, eolOf, hashText, MIXED_EOL, mixedEol, type Eol } from './save'
 import { hub, type HubPeer } from './hub'
 
 export type EntryKind = 'dir' | 'file' | 'link-out'
@@ -25,9 +26,16 @@ export interface ReadMessage {
   deleted?: true
   /** not shown, and why ("Outside the project") */
   note?: string
+  /**
+   * Story 3.3: the hash of the bytes read, the base a save is checked against (INV-4), and the
+   * file's line ending. Only on text Omnod can write back byte for byte: without it, read-only.
+   */
+  hash?: string
+  eol?: Eol
+  /** shown, but not editable, and why ("Mixed line endings: read-only here") */
+  readonly?: string
 }
 
-export const OUTSIDE = 'Outside the project'
 export const CANT_LIST = "Can't read this folder"
 
 const gone = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException)?.code ?? '')
@@ -102,7 +110,10 @@ export async function readProjectFile(root: string, rel: string): Promise<ReadMe
     if ((await fsp.stat(real)).isDirectory()) return msg({ note: 'This is a folder' })
   } catch (e) { return gone(e) ? msg({ deleted: true }) : msg({ note: "Can't read this file" }) }
   const r = await readWorking(root, rel, { follow: true })
-  if (r.kind === 'text') return msg({ text: r.text })
+  if (r.kind === 'text') {
+    const editable = editableText(r.buf) !== null
+    return msg({ text: r.text, ...(editable ? { hash: hashText(r.buf), eol: eolOf(r.text) } : mixedEol(r.text) ? { readonly: MIXED_EOL } : {}) })
+  }
   if (r.kind === 'binary') return msg({ binary: true })
   if (r.kind === 'missing') return msg({ deleted: true })
   return msg({ note: "Can't read this file" })

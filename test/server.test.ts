@@ -420,7 +420,7 @@ describe.runIf(BUILT)('built server', () => {
 
     // The open file follows the agent's edits, then says when it is deleted.
     c.send({ t: 'read', path: 'server/a.ts' })
-    expect(await c.waitFor(m => m.t === 'read')).toEqual({ t: 'read', path: 'server/a.ts', text: 'one\n' })
+    expect(await c.waitFor(m => m.t === 'read')).toMatchObject({ t: 'read', path: 'server/a.ts', text: 'one\n', eol: 'lf' })
     appendFileSync(join(proj, 'server', 'a.ts'), 'two\n')
     expect(await c.waitFor(m => m.t === 'read', 6000)).toMatchObject({ path: 'server/a.ts', text: 'one\ntwo\n' })
     // INV-7: the same edit is in the Changes list the tree's dots come from.
@@ -434,6 +434,41 @@ describe.runIf(BUILT)('built server', () => {
     expect(c.got.filter(m => m.t === 'read').at(-1)).toMatchObject({ deleted: true })
     // Read-only: git and the files are as they were (but for the test's own edits, now undone).
     expect(git('status', '--porcelain').stdout).toBe(before.stdout)
+    c.ws.close()
+  })
+
+  it('fixes by hand: a save is staged on its own, makes no chat card, a stale save is refused (story 3.3)', async () => {
+    const proj = join(projects, 'fixed')
+    mkdirSync(proj)
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: proj, encoding: 'utf8' })
+    git('init', '-q')
+    writeFileSync(join(proj, 'a.ts'), 'one\ntwo\n')
+    git('add', '.')
+    git('commit', '-qm', 'init')
+    const c = client()
+    await c.opened
+    await c.waitFor(m => m.t === 'hello')
+    c.send({ t: 'open', path: proj })
+    await c.waitFor(m => m.t === 'hello' && m.project?.name === 'fixed')
+    await c.waitFor(m => m.t === 'changes' && m.repo === true)
+    c.send({ t: 'read', path: 'a.ts' })
+    const r = await c.waitFor(m => m.t === 'read' && m.path === 'a.ts')
+    c.send({ t: 'save', rid: 7, path: 'a.ts', base: r.hash, text: 'ONE\ntwo\n', eol: r.eol })
+    expect(await c.waitFor(m => m.t === 'save')).toMatchObject({ rid: 7, path: 'a.ts', ok: true })
+    expect(readFileSync(join(proj, 'a.ts'), 'utf8')).toBe('ONE\ntwo\n')
+    // Accepted on its own: staged, so nothing left in Changes; no change card.
+    expect(git('diff', '--', 'a.ts').stdout).toBe('')
+    expect(git('show', ':0:a.ts').stdout).toBe('ONE\ntwo\n')
+    expect(git('log', '--oneline').stdout.trim().split('\n')).toHaveLength(1)
+    await new Promise(r => setTimeout(r, 2000))
+    expect(c.got.filter(m => m.t === 'item' && m.item.k === 'change')).toHaveLength(0)
+    // A stale base: refused with the disk's version, nothing written.
+    writeFileSync(join(proj, 'a.ts'), 'agent\n')
+    c.send({ t: 'save', rid: 8, path: 'a.ts', base: r.hash, text: 'mine\n' })
+    expect(await c.waitFor(m => m.t === 'save')).toMatchObject({ rid: 8, ok: false, conflict: { text: 'agent\n' } })
+    expect(readFileSync(join(proj, 'a.ts'), 'utf8')).toBe('agent\n')
+    c.send({ t: 'save', rid: 9, path: '../x', base: 'h', text: 'x' })
+    expect(await c.waitFor(m => m.t === 'save')).toMatchObject({ rid: 9, ok: false, message: 'Outside the project' })
     c.ws.close()
   })
 })

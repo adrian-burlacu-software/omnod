@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ChangeWatcher, MAX_DIFF_BYTES, scanChanges } from '../server/utils/changes'
 import { FileWatcher, listDir, lsMessage, readProjectFile } from '../server/utils/tree'
+import { hashText } from '../server/utils/save'
 
 const hasGit = spawnSync('git', ['--version']).status === 0
 const git = (cwd: string, ...args: string[]) => {
@@ -95,7 +96,8 @@ describe('listDir (E03-REQ-01)', () => {
 describe('readProjectFile (E03-REQ-02)', () => {
   it('reads text, through a link inside the project', async () => {
     const { root } = project()
-    expect(await readProjectFile(root, 'app.vue')).toEqual({ t: 'read', path: 'app.vue', text: '<template><p>hi</p></template>\n' })
+    // Story 3.3: with the hash of its bytes (a save's base) and its line ending.
+    expect(await readProjectFile(root, 'app.vue')).toEqual({ t: 'read', path: 'app.vue', text: '<template><p>hi</p></template>\n', hash: hashText(Buffer.from('<template><p>hi</p></template>\n')), eol: 'lf' })
     expect(await readProjectFile(root, 'app-link.vue')).toMatchObject({ text: '<template><p>hi</p></template>\n' })
     expect(await readProjectFile(root, 'srv/index.ts')).toMatchObject({ text: 'export {}\n' })
   })
@@ -140,7 +142,7 @@ describe('FileWatcher', () => {
     const sink = fakeSink()
     const w = new FileWatcher(sink, () => root)
     await w.subscribe(peer, 'app.vue')
-    expect(sink.msgs).toEqual([{ t: 'read', path: 'app.vue', text: '<template><p>hi</p></template>\n' }])
+    expect(sink.msgs).toEqual([{ t: 'read', path: 'app.vue', text: '<template><p>hi</p></template>\n', hash: hashText(Buffer.from('<template><p>hi</p></template>\n')), eol: 'lf' }])
     await w.refresh(root)
     expect(sink.msgs).toHaveLength(1)
     appendFileSync(join(root, 'app.vue'), '<!-- more -->\n')
