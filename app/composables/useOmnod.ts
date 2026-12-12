@@ -566,9 +566,19 @@ async function saveDraft(path: string, base: string, keep: boolean): Promise<Sav
   if (r.ok && r.hash) {
     // Saved: edit mode ends by itself (read-only again, ✎ back, keyboard closed). The view shows the
     // saved text until the file's own resend, which normally came before this reply.
-    delete state.drafts[path]
     const f = state.file
     if (f && f.path === path && f.hash !== r.hash) state.file = { ...f, text, hash: r.hash, deleted: undefined, note: undefined, binary: undefined, readonly: undefined }
+    if (d.text !== text) {
+      // Typed on while the save was on its way: those edits are not the saved text. They stay as
+      // a draft over what was saved (never dropped silently), and editing goes on.
+      d.base = r.hash
+      d.original = text
+      d.keep = false
+      d.diskChanged = false
+      d.conflict = null
+    } else {
+      delete state.drafts[path]
+    }
     say(r.yours ? `Saved ${path}. It stays in Changes as yours.` : `Saved ${path}`)
     if (r.yours) showNodNote(`Saved. ${path.split('/').pop()} stays in Changes, marked yours.`)
   } else if (r.conflict) {

@@ -159,6 +159,20 @@ describe('ClaudeSession against the fake CLI', () => {
     expect(s.interrupt()).toBe(false) // idle: nothing to stop
   })
 
+  it('a prompt that could not be sent leaves nothing in the chat', async () => {
+    const { s, wire } = make()
+    expect(s.prompt('say ok')).toBe(true)
+    await until(() => !s.busy)
+    const before = s.items.length
+    // The agent's stdin closed while the process still counts as alive.
+    ;(s as any).proc.stdin.destroy()
+    wire.length = 0
+    expect(s.prompt('lost')).toBe(false)
+    expect(s.items).toHaveLength(before)
+    expect(s.busy).toBe(false)
+    expect(wire.some(w => w.t === 'item')).toBe(false)
+  })
+
   it('crash mid-turn: error card with the last stderr line', async () => {
     const { s, wire } = make()
     s.prompt('crash now')

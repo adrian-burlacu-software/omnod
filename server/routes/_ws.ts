@@ -35,22 +35,18 @@ export default defineWebSocketHandler({
     next.then(() => { if (queues.get(peer.id) === next) queues.delete(peer.id) })
   },
 
-  close(peer) {
-    stopSearch(peer.id)
-    hub.remove(peer.id)
-    changeWatcher.unsubscribe(peer.id)
-    fileWatcher.unsubscribe(peer.id)
-    changeWatcher.sync()
-  },
-
-  error(peer) {
-    stopSearch(peer.id)
-    hub.remove(peer.id)
-    changeWatcher.unsubscribe(peer.id)
-    fileWatcher.unsubscribe(peer.id)
-    changeWatcher.sync()
-  },
+  close(peer) { drop(peer.id) },
+  error(peer) { drop(peer.id) },
 })
+
+/** A phone went away (closed or failed): everything kept for it goes, and polling stops with the last one. */
+function drop(peerId: string) {
+  stopSearch(peerId)
+  hub.remove(peerId)
+  changeWatcher.unsubscribe(peerId)
+  fileWatcher.unsubscribe(peerId)
+  changeWatcher.sync()
+}
 
 async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
   let m: any
@@ -166,7 +162,7 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       searches.set(peer.id, ac)
       searchMessage(currentProjectPath(), m, ac.signal)
         .then((r) => { if (!ac.signal.aborted) hub.send(peer, r) })
-        .catch(() => hub.send(peer, { t: 'search', rid: typeof m.rid === 'number' ? m.rid : undefined, q: typeof m.q === 'string' ? m.q : '', regex: m.regex === true, matchCase: m.matchCase === true, hits: [], capped: false, stopped: false, failed: true }))
+        .catch(() => { if (!ac.signal.aborted) hub.send(peer, { t: 'search', rid: typeof m.rid === 'number' ? m.rid : undefined, q: typeof m.q === 'string' ? m.q : '', regex: m.regex === true, matchCase: m.matchCase === true, hits: [], capped: false, stopped: false, failed: true }) })
         .finally(() => { if (searches.get(peer.id) === ac) searches.delete(peer.id) })
       break
     }

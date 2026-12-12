@@ -114,15 +114,26 @@ type Before = { kind: 'file', bytes: Buffer, mode: number } | { kind: 'link', ta
 interface UndoEntry { root: string, path: string, before: Before, after: string, what: string, timer: ReturnType<typeof setTimeout> }
 const undos = new Map<string, UndoEntry>()
 
-/** The real project folder, and the real folder of `rel`, when that stays inside it. */
+/**
+ * The real project folder, and the real folder of `rel`, when that stays inside it. A deleted
+ * file's folder may be gone too (the agent removed a whole folder): the place is then worked out
+ * from the deepest folder that still exists, so the deletion can still be accepted or put back.
+ */
 async function placeOf(root: string, rel: string): Promise<{ full: string } | null> {
-  try {
-    const base = await fsp.realpath(root)
-    const dir = await fsp.realpath(join(base, dirname(rel)))
-    const inside = dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep)
-    return inside ? { full: join(dir, basename(rel)) } : null
-  } catch {
-    return null
+  let base: string
+  try { base = await fsp.realpath(root) } catch { return null }
+  const rest = [basename(rel)]
+  for (let dir = dirname(rel); ; dir = dirname(dir)) {
+    try {
+      const real = await fsp.realpath(join(base, dir))
+      const inside = real === base || real.startsWith(base.endsWith(sep) ? base : base + sep)
+      return inside ? { full: join(real, ...rest) } : null
+    } catch (e) {
+      if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException)?.code ?? '') || dir === '.') return null
+      // A link to nothing is not a missing folder: never written through.
+      try { await fsp.lstat(join(base, dir)); return null } catch { /* really gone */ }
+      rest.unshift(basename(dir))
+    }
   }
 }
 

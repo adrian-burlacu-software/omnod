@@ -531,10 +531,12 @@ export class ClaudeSession extends EventEmitter {
     const content = attachments.length || hand
       ? [...(hand ? [{ type: 'text', text: handEditNote(hand, false) }] : []), { type: 'text', text: t }, ...files]
       : t
+    // Sent first: a message that could not go is refused whole (the phone puts it back in the
+    // box), so it must not also stay in the chat as if Claude had been asked.
+    if (!this.send({ type: 'user', message: { role: 'user', content } })) return false
     const item: Item = { k: 'user', id: newId(), text: t }
     if (attachments.length) item.files = attachments.map(a => a.path)
     this.push(item)
-    if (!this.send({ type: 'user', message: { role: 'user', content } })) return false
     if (hand) {
       // Said in chat only once the note has gone.
       this.push({ k: 'step', id: newId(), text: `told Claude: edited by hand ${hand.join(', ')}` })

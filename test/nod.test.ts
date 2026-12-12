@@ -89,6 +89,20 @@ describe.runIf(hasGit)('whole-file nods', () => {
     expect(read(root, 'a.ts')).toBe(BASE)
   })
 
+  it('nods a deleted file whose folder is gone too', async () => {
+    const root = repo({ 'a.ts': BASE, 'dir/sub/x.ts': 'x\n', 'dir/sub/y.ts': 'y\n' })
+    rmSync(join(root, 'dir'), { recursive: true })
+    // Accept: the deletion is staged.
+    expect(await nodAs(root, 'dir/sub/x.ts', { scope: 'file', verdict: 'accept' })).toEqual({ ok: true })
+    expect(git(root, 'status', '--porcelain', '--', 'dir/sub/x.ts')).toBe('D  dir/sub/x.ts\n')
+    // Reject: the file is back, its folders with it, and Undo deletes it again.
+    const r = await nodAs(root, 'dir/sub/y.ts', { scope: 'file', verdict: 'reject' })
+    expect(r.ok).toBe(true)
+    expect(read(root, 'dir/sub/y.ts')).toBe('y\n')
+    expect((await undoReject(root, r.undo!.token)).ok).toBe(true)
+    expect(existsSync(join(root, 'dir/sub/y.ts'))).toBe(false)
+  })
+
   it('works in a project inside a repo', async () => {
     const root = repo({ 'app/c.ts': BASE, 'other.ts': 'o\n' })
     const proj = join(root, 'app')
