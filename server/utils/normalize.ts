@@ -16,7 +16,9 @@ export type UiEvent =
   | { type: 'text_start' }
   | { type: 'delta', text: string }
   | { type: 'text', text: string }
-  | { type: 'tool', id: string, name: string, step: string }
+  | { type: 'tool', id: string, name: string, step: string, input: string }
+  /** A call's result, from the `tool_result` block the CLI echoes in a `user` message. */
+  | { type: 'tool_result', id: string, text: string, isError: boolean, cut: boolean }
   | { type: 'permission', requestId: string, tool: string, toolName: string, summary: string, input: Record<string, unknown> }
   | { type: 'question', requestId: string, questions: Question[], input: Record<string, unknown> }
   | { type: 'unsupported_request', requestId: string }
@@ -53,6 +55,98 @@ export function toolDetail(name: string, input: unknown): string {
 export const stepText = (name: string, input: unknown) => {
   const d = toolDetail(name, input)
   return d ? `▸ ${name} ${d}` : `▸ ${name}`
+}
+
+/** A tool step's input and output are kept to about this much, in the chat and the saved transcript. */
+export const TOOL_TEXT_MAX_LINES = 200
+export const TOOL_TEXT_MAX_BYTES = 20_000
+
+/** Cuts text to the tool caps (lines, then characters); `cut` says whether anything was dropped. */
+export function capToolText(s: string): { text: string, cut: boolean } {
+  let text = s
+  let cut = false
+  let at = -1
+  for (let n = 0; n < TOOL_TEXT_MAX_LINES; n++) {
+    at = text.indexOf('\n', at + 1)
+    if (at < 0) break
+  }
+  if (at >= 0 && at < text.length - 1) { text = text.slice(0, at); cut = true }
+  if (Buffer.byteLength(text) > TOOL_TEXT_MAX_BYTES) {
+    // Cut by UTF-8 bytes, at a code point: a partly kept character is dropped whole.
+    const kept = Buffer.from(text).subarray(0, TOOL_TEXT_MAX_BYTES).toString('utf8')
+    text = kept.endsWith('\uFFFD') && !text.startsWith(kept) ? kept.slice(0, -1) : kept
+    cut = true
+  }
+  return { text, cut }
+}
+
+const indent = (s: string, pad: string) => s.split('\n').map(l => pad + l).join('\n')
+const isEmpty = (v: unknown) => v === undefined || v === null || v === ''
+const isNested = (v: unknown) => !!v && typeof v === 'object' && Object.keys(v).length > 0
+/** A leaf value: strings unquoted, everything else as JSON (`true`, `3`, `[]`, `{}`). */
+const leaf = (v: unknown): string => {
+  if (typeof v === 'string') return v
+  try { return JSON.stringify(v) ?? '' } catch { return '' }
+}
+/** A value under a key or a dash: on the same line if it is one line, otherwise indented below. */
+const entry = (head: string, v: unknown, depth: number): string => {
+  if (depth > 8) return `${head} …`
+  if (isNested(v)) {
+    if (!Array.isArray(v)) return `${head}\n${indent(fields(v as Record<string, unknown>, undefined, depth + 1), '  ')}`
+    return `${head}\n${indent(items(v, depth + 1), '  ')}`
+  }
+  const t = leaf(v)
+  return t.includes('\n') ? `${head}\n${indent(t, '  ')}` : `${head} ${t}`
+}
+/** Array items as `- …` lines; an object item's first key shares the dash's line (YAML-like). */
+const items = (a: unknown[], depth: number): string => a.map((v) => {
+  if (isNested(v) && !Array.isArray(v)) {
+    const body = fields(v as Record<string, unknown>, undefined, depth + 1)
+    return '- ' + body.split('\n').map((l, n) => (n ? '  ' + l : l)).join('\n')
+  }
+  return entry('-', v, depth)
+}).join('\n')
+/** Readable `key: value` lines (YAML-like): nested objects and lists indented under their key. */
+const fields = (i: Record<string, unknown>, keys = Object.keys(i), depth = 0): string => keys
+  .filter(k => !isEmpty(i[k]))
+  .map(k => entry(`${k}:`, i[k], depth))
+  .join('\n')
+
+/**
+ * A tool call's whole input, readable (the user, 2026-12-12): Bash its command; Edit and Write the
+ * path, then the texts; any other tool its fields as `key: value` lines. Capped like the output.
+ */
+export function toolInput(name: string, input: unknown): string {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  let out: string
+  switch (name) {
+    case 'Bash': out = str(i.command) || fields(i); break
+    case 'Edit': {
+      const rest = Object.keys(i).filter(k => !['file_path', 'old_string', 'new_string'].includes(k))
+      out = [str(i.file_path), `old:\n${str(i.old_string)}`, `new:\n${str(i.new_string)}`, fields(i, rest)].filter(Boolean).join('\n\n')
+      break
+    }
+    case 'MultiEdit': {
+      const edits = (Array.isArray(i.edits) ? i.edits : []) as Record<string, unknown>[]
+      out = [str(i.file_path), ...edits.map((e, n) => `old ${n + 1}:\n${str(e?.old_string)}\n\nnew ${n + 1}:\n${str(e?.new_string)}`)].filter(Boolean).join('\n\n')
+      break
+    }
+    case 'Write': out = [str(i.file_path), str(i.content)].filter(Boolean).join('\n\n'); break
+    default: out = fields(i)
+  }
+  const c = capToolText(out)
+  return c.cut ? c.text + '\n…' : c.text
+}
+
+/** A tool result's text: its text blocks, an image as `[image]`; capped. */
+export function toolResultText(content: unknown): { text: string, cut: boolean } {
+  let s: string
+  if (typeof content === 'string') s = content
+  else if (Array.isArray(content)) {
+    s = content.map((b: any) => (b?.type === 'text' && typeof b.text === 'string' ? b.text : b?.type === 'image' ? '[image]' : ''))
+      .filter(Boolean).join('\n')
+  } else s = ''
+  return capToolText(s)
 }
 
 /** One parsed stream-json object in, zero or more UI events out. */
@@ -98,8 +192,20 @@ export function normalize(msg: unknown): UiEvent[] {
           if (synthetic && looksSignedOut(b.text)) out.push({ type: 'signed_out' })
           out.push({ type: 'text', text: b.text })
         } else if (b?.type === 'tool_use' && typeof b.name === 'string') {
-          out.push({ type: 'tool', id: str(b.id), name: b.name, step: stepText(b.name, b.input) })
+          out.push({ type: 'tool', id: str(b.id), name: b.name, step: stepText(b.name, b.input), input: toolInput(b.name, b.input) })
         }
+      }
+      return out
+    }
+
+    // The CLI echoes each tool's result in a `user` message, keyed by its call's id.
+    case 'user': {
+      const out: UiEvent[] = []
+      const content = m.message?.content
+      for (const b of Array.isArray(content) ? content : []) {
+        if (b?.type !== 'tool_result' || !str(b.tool_use_id)) continue
+        const r = toolResultText(b.content)
+        out.push({ type: 'tool_result', id: str(b.tool_use_id), text: r.text, isError: b.is_error === true, cut: r.cut })
       }
       return out
     }

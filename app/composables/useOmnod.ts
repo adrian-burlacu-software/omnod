@@ -5,10 +5,12 @@ import { reactive, readonly, shallowReactive } from 'vue'
 export type AgentState = 'ready' | 'signed-out' | 'not-found' | 'unknown' | 'checking'
 export interface QuestionOption { label: string, description?: string }
 export interface Question { question: string, header?: string, options: QuestionOption[], multiSelect?: boolean }
+/** A tool step's whole call: input text, then the output once it came (`running` until then). */
+export interface StepTool { name: string, input: string, output?: string, error?: boolean, cut?: boolean, running?: boolean }
 export type Item =
   | { k: 'user', id: number, text: string, files?: string[] }
   | { k: 'agent', id: number, text: string }
-  | { k: 'step', id: number, text: string }
+  | { k: 'step', id: number, text: string, tool?: StepTool }
   | { k: 'note', id: number, text: string, tone?: 'error' }
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
@@ -419,6 +421,19 @@ function onMessage(raw: string) {
     case 'patch': {
       const it = byId.get(m.id)
       if (it && 'text' in it) it.text = m.text
+      break
+    }
+    case 'step_out': {
+      // A tool step's result arrived, or its turn ended without one (no output: it stops running).
+      const it = byId.get(m.id)
+      if (it && it.k === 'step' && it.tool) {
+        delete it.tool.running
+        if (typeof m.output === 'string') {
+          it.tool.output = m.output
+          if (m.error) it.tool.error = true
+          if (m.cut) it.tool.cut = true
+        }
+      }
       break
     }
     case 'card':

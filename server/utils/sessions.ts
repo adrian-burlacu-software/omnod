@@ -2,7 +2,7 @@
 import { realpathSync, rmSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { findClaude, probeAgent, type AgentState } from './claude'
-import { ClaudeSession, isMode, newId, validModel, restoreItems, type Item, type Wire } from './session'
+import { ClaudeSession, isMode, newId, validModel, restoreItems, vetStepTool, type Item, type Wire } from './session'
 import { hub } from './hub'
 import { changeWatcher, type ChangedFile, type StableFile } from './changes'
 import { createProject, ensureGit, expandPath } from './projects'
@@ -96,6 +96,12 @@ const MAX_SAVED_TEXT = 200_000
 const capItem = (i: Item): Item => {
   const o: any = { ...i }
   for (const k of ['text', 'detail', 'title'] as const) if (typeof o[k] === 'string' && o[k].length > MAX_SAVED_TEXT) o[k] = o[k].slice(0, MAX_SAVED_TEXT)
+  // A tool step's details, with the chat's caps; `running` is never saved.
+  if (o.k === 'step' && o.tool) {
+    const t = vetStepTool(o.tool)
+    if (t) o.tool = t
+    else delete o.tool
+  }
   return o
 }
 
@@ -139,7 +145,7 @@ function wire(s: ClaudeSession) {
     if (w.t === 'signed_out') { setAgent('signed-out'); return }
     // A session the agent no longer has shows nothing of its own; a fresh one replaces it on exit.
     if (s.gone) return
-    if (w.t === 'item' || w.t === 'delta' || w.t === 'patch' || w.t === 'freeze') save.later()
+    if (w.t === 'item' || w.t === 'delta' || w.t === 'patch' || w.t === 'freeze' || w.t === 'step_out') save.later()
     if (sessions.get(s.cwd) === s && current === s.cwd) hub.broadcast(w)
   })
   // A turn ended (a result after a prompt): the chat is saved and the session counts as active now.

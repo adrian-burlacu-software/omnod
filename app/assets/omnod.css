@@ -168,6 +168,25 @@ button:disabled { cursor: default; opacity: 0.55; }
   overflow-wrap: anywhere;
 }
 .step.err { color: var(--status-remove); }
+/* A tool step folds to its one line; tapped, it shows the whole input and output, wrapped. */
+.step-toggle {
+  position: relative; display: block; width: 100%;
+  margin: 0; padding: 0; border: 0; background: none; text-align: left;
+  font: inherit; color: inherit; overflow-wrap: anywhere; cursor: pointer;
+}
+/* A taller hit area, reaching into the gaps around the line without changing how it looks. */
+.step-toggle::after { content: ''; position: absolute; inset: calc(-1 * var(--s1)) 0; }
+.step-details { margin-top: var(--s1); display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.step-details pre {
+  margin: 0; padding: var(--s2);
+  border: 1px solid var(--border-frame); border-radius: var(--r-md);
+  background: var(--surface-sunken); color: var(--ink-primary);
+  font: 1em/1.4 var(--font-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden;
+}
+.step-details pre.err { border-color: var(--status-remove); }
+.step-label { margin: 0; }
+.step-label.err { color: var(--status-remove); }
 .empty { color: var(--ink-secondary); text-align: center; padding: var(--s4); }
 
 /* Cards */

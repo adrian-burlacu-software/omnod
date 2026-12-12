@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // One stream entry. Its own component, so a text delta re-renders only this message.
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { ChangeMoment, Item } from '~/composables/useOmnod'
 import { baseName } from '~/utils/changes'
 
@@ -24,6 +24,9 @@ const countWords = computed(() => {
   return !c ? '' : (c.added ? ', new file' : '') + (c.binary ? ', binary' : `, ${c.add} added, ${c.del} removed`)
 })
 
+// A tool step unfolds in place to its whole input and output (the user, 2026-12-12); folded at first.
+const open = ref(false)
+const tool = computed(() => (props.item.k === 'step' ? props.item.tool : undefined))
 </script>
 
 <template>
@@ -33,6 +36,21 @@ const countWords = computed(() => {
     </ul>
   </div>
   <div v-else-if="item.k === 'agent'" class="msg agent"><span class="sr-only">Claude: </span>{{ item.text }}</div>
+  <div v-else-if="item.k === 'step' && tool" class="step tool-step">
+    <button class="step-toggle" :aria-expanded="open" @click="open = !open">{{ item.text }}</button>
+    <div v-if="open" class="step-details">
+      <!-- Visually hidden names, read before each block (aria-label on a <pre> is ignored). -->
+      <p class="sr-only">Input</p>
+      <pre class="step-in">{{ tool.input }}</pre>
+      <template v-if="tool.output !== undefined">
+        <p v-if="tool.error" class="step-label err">Error</p>
+        <p class="sr-only">Output</p>
+        <pre class="step-out" :class="{ err: tool.error }">{{ tool.output }}</pre>
+        <p v-if="tool.cut" class="step-label">Output cut</p>
+      </template>
+      <p v-else-if="tool.running" class="step-label">Running…</p>
+    </div>
+  </div>
   <div v-else-if="item.k === 'step'" class="step">{{ item.text }}</div>
   <div v-else-if="item.k === 'note'" class="step" :class="{ err: item.tone === 'error' }">{{ item.text }}</div>
   <div v-else-if="item.k === 'stopped'" class="step">stopped</div>

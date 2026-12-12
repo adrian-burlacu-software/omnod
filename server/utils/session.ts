@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
 import { basename } from 'node:path'
 import { pathInside, vetSnapshot, type ChangeSnapshot } from './git'
-import { normalize, parseLine, type AgentCommand, type AgentModel, type Question, type UiEvent } from './normalize'
+import { capToolText, normalize, parseLine, type AgentCommand, type AgentModel, type Question, type UiEvent } from './normalize'
 
 /** The spike's arguments plus the starting mode (E01-REQ-11); no model, settings or tool overrides. */
 export const CLAUDE_ARGS = [
@@ -68,10 +68,16 @@ export interface SessionInfo {
   models: AgentModel[]
 }
 
+/**
+ * A tool step's whole call: its input as readable text and, once its result came, the output
+ * (capped, `cut` when it was). `running` while the result is awaited; never saved.
+ */
+export interface StepTool { name: string, input: string, output?: string, error?: true, cut?: true, running?: true }
+
 export type Item =
   | { k: 'user', id: number, text: string, files?: string[] }
   | { k: 'agent', id: number, text: string }
-  | { k: 'step', id: number, text: string }
+  | { k: 'step', id: number, text: string, tool?: StepTool }
   | { k: 'note', id: number, text: string, tone?: 'error' }
   | { k: 'stopped', id: number }
   | { k: 'error', id: number, title: string, detail: string }
@@ -94,6 +100,8 @@ export type Wire =
   | { t: 'item', item: Item }
   | { t: 'delta', id: number, text: string }
   | { t: 'patch', id: number, text: string }
+  /** A tool step's result arrived (`output` set), or never will (no `output`: it stops running). */
+  | { t: 'step_out', id: number, output?: string, error?: true, cut?: true }
   | { t: 'card', card: Card }
   | { t: 'card_done', id: string }
   | { t: 'busy', busy: boolean }
@@ -129,7 +137,14 @@ export function restoreItems(raw: readonly Record<string, unknown>[]): Item[] {
         out.push(it)
         break
       }
-      case 'agent': case 'step': out.push({ k: r.k, id, text: str(r.text) }); break
+      case 'agent': out.push({ k: r.k, id, text: str(r.text) }); break
+      case 'step': {
+        const it: Item = { k: 'step', id, text: str(r.text) }
+        const tool = vetStepTool(r.tool)
+        if (tool) it.tool = tool
+        out.push(it)
+        break
+      }
       case 'note': out.push(r.tone === 'error' ? { k: 'note', id, text: str(r.text), tone: 'error' } : { k: 'note', id, text: str(r.text) }); break
       case 'stopped': out.push({ k: 'stopped', id }); break
       case 'error': out.push({ k: 'error', id, title: str(r.title, 200), detail: str(r.detail, 2000) }); break
@@ -150,6 +165,23 @@ export function restoreItems(raw: readonly Record<string, unknown>[]): Item[] {
   }
   return out
 }
+/** A saved step's details, vetted and capped; older transcripts have none (folded-only steps). */
+export function vetStepTool(raw: unknown): StepTool | null {
+  if (!raw || typeof raw !== 'object') return null
+  const t = raw as Record<string, unknown>
+  if (typeof t.name !== 'string' || typeof t.input !== 'string') return null
+  // A capped input ends in `…` past the cap: capping it again keeps it so.
+  const i = capToolText(t.input)
+  const tool: StepTool = { name: t.name.slice(0, 100), input: i.cut ? i.text + '\n…' : i.text }
+  if (typeof t.output === 'string') {
+    const o = capToolText(t.output)
+    tool.output = o.text
+    if (t.error === true) tool.error = true
+    if (t.cut === true || o.cut) tool.cut = true
+  }
+  return tool
+}
+
 const stripAnsi = (s: string) => s.replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '')
 
 export interface SessionOptions {
@@ -187,6 +219,8 @@ export class ClaudeSession extends EventEmitter {
   private args: string[]
   private proc: ChildProcessWithoutNullStreams | null = null
   private pending = new Map<string, { card: Card, input: Record<string, unknown> }>()
+  /** Tool steps awaiting their result: the call's id to the step item. */
+  private running = new Map<string, Extract<Item, { k: 'step' }>>()
   private turns = 0
   /** Turns sent in this process: a card made between turns stands until the next one. */
   private turnNo = 0
@@ -635,10 +669,25 @@ export class ClaudeSession extends EventEmitter {
         this.currentText = null
         break
       }
-      case 'tool':
+      case 'tool': {
         this.currentText = null
-        this.push({ k: 'step', id: newId(), text: ev.step })
+        const it: Extract<Item, { k: 'step' }> = { k: 'step', id: newId(), text: ev.step, tool: { name: ev.name, input: ev.input, running: true } }
+        if (ev.id) this.running.set(ev.id, it)
+        else delete it.tool!.running
+        this.push(it)
         break
+      }
+      case 'tool_result': {
+        const it = this.running.get(ev.id)
+        if (!it?.tool) break
+        this.running.delete(ev.id)
+        delete it.tool.running
+        it.tool.output = ev.text
+        if (ev.isError) it.tool.error = true
+        if (ev.cut) it.tool.cut = true
+        this.emitWire({ t: 'step_out', id: it.id, output: ev.text, ...(ev.isError ? { error: true as const } : {}), ...(ev.cut ? { cut: true as const } : {}) })
+        break
+      }
       case 'permission': {
         const isPlan = ev.toolName === 'ExitPlanMode'
         // INV-2: allow all answers tool requests only. Approving a plan is not one: it always asks.
@@ -677,6 +726,7 @@ export class ClaudeSession extends EventEmitter {
           outcome = ev.fallback ?? 'error'
         }
         this.currentText = null
+        this.stopRunning()
         // A real turn end is a result after a prompt, not an exit or a stray result.
         const turnEnded = this.turns > 0
         if (this.turns > 0) this.turns--
@@ -763,6 +813,16 @@ export class ClaudeSession extends EventEmitter {
     }
   }
 
+  /** Steps still awaiting a result when their turn ends never get one: they stop saying Running…. */
+  private stopRunning() {
+    for (const it of this.running.values()) {
+      if (!it.tool?.running) continue
+      delete it.tool.running
+      this.emitWire({ t: 'step_out', id: it.id })
+    }
+    this.running.clear()
+  }
+
   private handleExit(code: number | null, signal: NodeJS.Signals | null) {
     const wasWorking = this.turns > 0 || this.pending.size > 0
     this.alive = false
@@ -773,6 +833,7 @@ export class ClaudeSession extends EventEmitter {
       this.emitWire({ t: 'card_done', id })
     }
     this.turns = 0
+    this.stopRunning()
     this.inflight.clear()
     if (this.handTimer) { clearTimeout(this.handTimer); this.handTimer = null }
     this.freezeSoon()

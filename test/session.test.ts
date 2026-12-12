@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ClaudeSession, CLAUDE_ARGS, HAND_EDIT_QUIET_MS, type Wire } from '../server/utils/session'
+import { ClaudeSession, CLAUDE_ARGS, HAND_EDIT_QUIET_MS, restoreItems, type Item, type Wire } from '../server/utils/session'
 
 const FAKE = new URL('./fake-claude.mjs', import.meta.url).pathname
 const live: ClaudeSession[] = []
@@ -214,6 +214,49 @@ describe('ClaudeSession against the fake CLI', () => {
     await until(() => !again.busy && again.items.length > s.items.length + 1)
     expect(again.cwd).toBe(cwd)
     expect(again.items[0]).toEqual(s.items[0])
+  })
+
+  it('a tool step runs until its result lands on it; an error is marked (T1, T3, T4)', async () => {
+    const { s, wire } = make()
+    s.prompt('bash')
+    await until(() => s.items.some(i => i.k === 'step'))
+    const step = s.items.find((i): i is Extract<Item, { k: 'step' }> => i.k === 'step')!
+    expect(step.text).toBe('▸ Bash set -e')
+    expect(step.tool).toEqual({ name: 'Bash', input: 'set -e\ncd src\nls -la\necho done\nexit 0', running: true })
+    await until(() => !s.busy)
+    expect(step.tool).toEqual({ name: 'Bash', input: 'set -e\ncd src\nls -la\necho done\nexit 0', output: 'total 0\na.ts\nb.ts\ndone' })
+    expect(wire.filter(w => w.t === 'step_out')).toEqual([{ t: 'step_out', id: step.id, output: 'total 0\na.ts\nb.ts\ndone' }])
+
+    s.prompt('bash-error')
+    await until(() => !s.busy && s.items.filter(i => i.k === 'step').length === 2)
+    const bad = s.items.filter((i): i is Extract<Item, { k: 'step' }> => i.k === 'step')[1]!
+    expect(bad.tool).toMatchObject({ output: 'Exit code 2\nls: cannot access: No such file', error: true })
+  })
+
+  it('a step that never gets a result stops running at its turn\'s end', async () => {
+    const { s, wire } = make()
+    s.prompt('bash-never')
+    await until(() => !s.busy && s.items.some(i => i.k === 'step'))
+    const step = s.items.find((i): i is Extract<Item, { k: 'step' }> => i.k === 'step')!
+    expect(step.tool).toEqual({ name: 'Bash', input: 'set -e\ncd src\nls -la\necho done\nexit 0' })
+    expect(wire.filter(w => w.t === 'step_out')).toEqual([{ t: 'step_out', id: step.id }])
+  })
+
+  it('restores step details from a saved chat; older steps without them stay plain (T5)', () => {
+    const [old, full, running, junk] = restoreItems([
+      { k: 'step', text: '▸ Bash ls' },
+      { k: 'step', text: '▸ Bash ls', tool: { name: 'Bash', input: 'ls', output: 'a', error: true, cut: true } },
+      { k: 'step', text: '▸ Bash ls', tool: { name: 'Bash', input: 'ls', running: true } },
+      { k: 'step', text: '▸ Bash ls', tool: { name: 5, input: 'ls' } },
+    ])
+    expect(old).toEqual({ k: 'step', id: old!.id, text: '▸ Bash ls' })
+    expect((full as any).tool).toEqual({ name: 'Bash', input: 'ls', output: 'a', error: true, cut: true })
+    expect((running as any).tool).toEqual({ name: 'Bash', input: 'ls' })
+    expect((junk as any).tool).toBeUndefined()
+    // Oversized saved text is capped again on load.
+    const [big] = restoreItems([{ k: 'step', text: 'x', tool: { name: 'Bash', input: 'i', output: 'o\n'.repeat(5000) } }])
+    expect((big as any).tool.output.split('\n')).toHaveLength(200)
+    expect((big as any).tool.cut).toBe(true)
   })
 
   it('signed-out wording raises signed_out', async () => {

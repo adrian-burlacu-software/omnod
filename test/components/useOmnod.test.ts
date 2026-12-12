@@ -65,3 +65,15 @@ describe('saving a hand edit (story 3.3)', () => {
     expect(saveSent()).toMatchObject({ path: 'b.ts', base: 'h2', text: 'two\nthree\n' })
   })
 })
+
+describe('tool step details (step_out)', () => {
+  it('attaches the output to its step; the no-output form only stops it running', () => {
+    sock.get({ t: 'item', item: { k: 'step', id: 9001, text: '▸ Bash ls', tool: { name: 'Bash', input: 'ls', running: true } } })
+    sock.get({ t: 'item', item: { k: 'step', id: 9002, text: '▸ Bash x', tool: { name: 'Bash', input: 'x', running: true } } })
+    const step = (id: number) => omnod.state.items.find(i => i.id === id) as Extract<(typeof omnod.state.items)[number], { k: 'step' }>
+    sock.get({ t: 'step_out', id: 9001, output: 'a.ts', error: true, cut: true })
+    expect(step(9001).tool).toEqual({ name: 'Bash', input: 'ls', output: 'a.ts', error: true, cut: true })
+    sock.get({ t: 'step_out', id: 9002 })
+    expect(step(9002).tool).toEqual({ name: 'Bash', input: 'x' })
+  })
+})

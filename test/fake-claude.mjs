@@ -10,6 +10,8 @@
 //   "waitstop" -> a Write permission request; an interrupt cancels it (control_cancel_request)
 //   "crash"    -> a few deltas, a line on stderr, then exit 3 mid-turn
 //   "signout"  -> a result in the CLI's not-logged-in wording
+//   "bash"     -> a 5-line Bash tool_use, its tool_result after FAKE_CLAUDE_TOOL_MS (default 300 ms),
+//                 then an "ok" reply ("bash-error": the result is an error; "bash-never": no result)
 //   "noconv"   -> a reply mentioning "No conversation found" ("noconv-error": a failed turn naming it)
 //   "/clear"   -> a new session id from then on, then the "ok" turn
 //   anything else -> the fixture's "ok" turn, with malformed lines mixed in
@@ -258,6 +260,22 @@ async function runRecall() {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'You asked: ' + firstPrompt, session_id: sessionId })
 }
 
+async function runBash(text) {
+  initLine()
+  const id = 'toolu_bash_' + Date.now()
+  const command = 'set -e\ncd src\nls -la\necho done\nexit 0'
+  out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command, description: 'List src' } }] }, parent_tool_use_id: null })
+  await sleep(Number(process.env.FAKE_CLAUDE_TOOL_MS ?? 300))
+  if (text !== 'bash-never') {
+    const result = text === 'bash-error'
+      ? { type: 'tool_result', tool_use_id: id, is_error: true, content: 'Exit code 2\nls: cannot access: No such file' }
+      : { type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'total 0\na.ts\nb.ts\ndone' }] }
+    out({ type: 'user', message: { role: 'user', content: [result] }, parent_tool_use_id: null })
+  }
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] }, parent_tool_use_id: null })
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'ok' })
+}
+
 async function runOk() {
   out('this is not json')
   out('{"type": broken')
@@ -279,5 +297,6 @@ for (;;) {
   else if (/long/i.test(text)) await runLong()
   else if (/stop/i.test(text)) await replay(stopTurn)
   else if (/signout/i.test(text)) await runSignout()
+  else if (/^bash/.test(text)) await runBash(text)
   else await runOk()
 }

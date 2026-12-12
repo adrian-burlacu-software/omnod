@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { normalize, parseLine, stepText, type UiEvent } from '../server/utils/normalize'
+import { capToolText, normalize, parseLine, stepText, toolInput, type UiEvent } from '../server/utils/normalize'
 
 const lines = readFileSync(new URL('./fixtures/spike-events.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean)
 const events: UiEvent[] = lines.flatMap(l => normalize(parseLine(l)))
@@ -17,6 +17,16 @@ describe('normalize against the spike log', () => {
   it('turns tool_use into a step with its detail', () => {
     const tools = events.filter(e => e.type === 'tool') as Extract<UiEvent, { type: 'tool' }>[]
     expect(tools.map(t => t.step)).toEqual(['▸ Write hello.txt', '▸ Write denied.txt'])
+  })
+
+  it('keeps each call\'s input and turns the echoed tool_result into its output', () => {
+    const tools = events.filter(e => e.type === 'tool') as Extract<UiEvent, { type: 'tool' }>[]
+    expect(tools[0]!.input).toBe('/home/user/project/hello.txt\n\nhi')
+    const results = events.filter(e => e.type === 'tool_result') as Extract<UiEvent, { type: 'tool_result' }>[]
+    expect(results).toHaveLength(2)
+    expect(results[0]).toMatchObject({ id: tools[0]!.id, isError: false, cut: false })
+    expect(results[0]!.text).toMatch(/^File created successfully/)
+    expect(results[1]).toEqual({ type: 'tool_result', id: tools[1]!.id, text: 'The user said no to this.', isError: true, cut: false })
   })
 
   it('turns can_use_tool into permission requests', () => {
@@ -80,5 +90,80 @@ describe('normalize edge cases', () => {
     expect(stepText('Bash', { command: 'ls\necho hi' })).toBe('▸ Bash ls')
     expect(stepText('Edit', { file_path: '/a/b/header.css' })).toBe('▸ Edit header.css')
     expect(stepText('TodoWrite', {})).toBe('▸ TodoWrite')
+  })
+})
+
+// The user, 2026-12-12: tapping a tool step shows the whole call and its output.
+describe('tool step details', () => {
+  const use = (name: string, input: unknown) => normalize({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name, input }] } })[0] as Extract<UiEvent, { type: 'tool' }>
+  const result = (content: unknown, isError?: boolean) =>
+    normalize({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content, ...(isError ? { is_error: true } : {}) }] } })
+
+  it('T1: a multi-line Bash command is kept whole; the step line stays its first line', () => {
+    const command = 'set -e\ncd src\nls -la\necho done\nexit 0'
+    const ev = use('Bash', { command, description: 'List' })
+    expect(ev).toEqual({ type: 'tool', id: 'toolu_1', name: 'Bash', step: '▸ Bash set -e', input: command })
+  })
+
+  it('T6: Edit shows the path, then the old and the new text; other tools key: value lines', () => {
+    expect(use('Edit', { file_path: '/p/a.ts', old_string: 'a\nb', new_string: 'c' }).input).toBe('/p/a.ts\n\nold:\na\nb\n\nnew:\nc')
+    expect(use('Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b', replace_all: true }).input).toBe('/p/a.ts\n\nold:\na\n\nnew:\nb\n\nreplace_all: true')
+    expect(use('Grep', { pattern: 'foo', path: 'src', '-n': true, glob: '*.ts' }).input).toBe('pattern: foo\npath: src\n-n: true\nglob: *.ts')
+    expect(use('Task', { description: 'Look', prompt: 'line 1\nline 2' }).input).toBe('description: Look\nprompt:\n  line 1\n  line 2')
+  })
+
+  it('shows lists and nested fields as indented lines, never raw JSON (TodoWrite)', () => {
+    const input = use('TodoWrite', { todos: [
+      { content: 'Fix the "header"', status: 'completed', activeForm: 'Fixing' },
+      { content: 'Add tests', status: 'pending', activeForm: 'Adding' },
+    ] }).input
+    expect(input).toBe([
+      'todos:',
+      '  - content: Fix the "header"',
+      '    status: completed',
+      '    activeForm: Fixing',
+      '  - content: Add tests',
+      '    status: pending',
+      '    activeForm: Adding',
+    ].join('\n'))
+    expect(use('X', { opts: { deep: { on: true }, tags: ['a', 'b'], none: [] }, n: 3 }).input)
+      .toBe('opts:\n  deep:\n    on: true\n  tags:\n    - a\n    - b\n  none: []\nn: 3')
+  })
+
+  it('reads the result: text blocks joined, images as [image], a string as is', () => {
+    expect(result([{ type: 'text', text: 'one' }, { type: 'image', source: {} }, { type: 'text', text: 'two' }])).toEqual([{ type: 'tool_result', id: 'toolu_1', text: 'one\n[image]\ntwo', isError: false, cut: false }])
+    expect(result('plain')).toMatchObject([{ text: 'plain' }])
+    // Omnod's own prompts (text content) and blocks without an id give nothing.
+    expect(normalize({ type: 'user', message: { role: 'user', content: 'hi' } })).toEqual([])
+    expect(normalize({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'x' }] } })).toEqual([])
+  })
+
+  it('T3: an error result is marked', () => {
+    expect(result('Exit code 1', true)).toMatchObject([{ text: 'Exit code 1', isError: true }])
+  })
+
+  it('T2: huge output is cut at 200 lines, and at 20 KB', () => {
+    const big = Array.from({ length: 10_000 }, (_, i) => `line ${i}`).join('\n')
+    const [r] = result(big) as Extract<UiEvent, { type: 'tool_result' }>[]
+    expect(r!.cut).toBe(true)
+    expect(r!.text.split('\n')).toHaveLength(200)
+    expect(r!.text.endsWith('line 199')).toBe(true)
+    const wide = 'x'.repeat(50_000)
+    expect(capToolText(wide)).toEqual({ text: 'x'.repeat(20_000), cut: true })
+    // 20 KB in UTF-8 bytes, cut at a code point: no half of a surrogate pair or a multi-byte character.
+    const emoji = capToolText('😀'.repeat(6_000))
+    expect(emoji).toEqual({ text: '😀'.repeat(5_000), cut: true })
+    const odd = capToolText('a' + 'é'.repeat(10_000))
+    expect(odd.cut).toBe(true)
+    expect(Buffer.byteLength(odd.text)).toBe(19_999)
+    expect(odd.text.endsWith('é')).toBe(true)
+    // Exactly at the cap, or with a final newline, nothing is cut.
+    const lines200 = Array.from({ length: 200 }, () => 'y').join('\n')
+    expect(capToolText(lines200)).toEqual({ text: lines200, cut: false })
+    expect(capToolText(lines200 + '\n')).toEqual({ text: lines200 + '\n', cut: false })
+    // A huge input is capped too, and says so.
+    const input = toolInput('Bash', { command: big })
+    expect(input.split('\n')).toHaveLength(201)
+    expect(input.endsWith('\n…')).toBe(true)
   })
 })
