@@ -64,7 +64,11 @@ export interface DiffMessage {
 
 
 /** One scanned file with its signature: status, counts, size and mtime. */
-export interface ScannedFile extends ChangedFile { sig: string }
+export interface ScannedFile extends ChangedFile {
+  sig: string
+  /** Listed by git's status but missing from its counts: the index moved between the two runs. */
+  uncounted?: true
+}
 
 /** A listed file whose signature has not changed since the previous poll (the 'stable' event). */
 export type StableFile = ScannedFile
@@ -175,7 +179,21 @@ async function statSig(root: string, rel: string): Promise<string> {
  * `prefix` is the project's path in its repo (see gitPrefix).
  */
 export async function scanChanges(root: string, prefix: string, o: { maxBytes?: number } = {}): Promise<ScannedFile[] | null | 'too-many'> {
-  const status = await gitBuffer(root, ['status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--', '.'], { maxBytes: o.maxBytes })
+  // The status and the counts are two git runs; a `git add` or commit landing between them lists
+  // files with no counts, which once froze a burst of empty change cards. Such a scan is redone
+  // (so the list rarely shows them), and a file still without counts is marked `uncounted`: the
+  // watcher never takes it as a change (no card) until a poll has its counts. Timing alone can
+  // never close this, so the mark is what does; the retry only saves a flicker.
+  for (let tries = 1; ; tries++) {
+    const r = await scanOnce(root, prefix, o, tries < 3)
+    if (r !== 'unstable') return r
+  }
+}
+
+const STATUS_ARGS = ['status', '--porcelain', '-z', '--untracked-files=all', '--no-renames', '--', '.']
+
+async function scanOnce(root: string, prefix: string, o: { maxBytes?: number }, check: boolean): Promise<ScannedFile[] | null | 'too-many' | 'unstable'> {
+  const status = await gitBuffer(root, STATUS_ARGS, { maxBytes: o.maxBytes })
   if (status === 'too-big') return 'too-many'
   if (status === null) return null
   const rel = (p: string) => {
@@ -206,6 +224,11 @@ export async function scanChanges(root: string, prefix: string, o: { maxBytes?: 
       if (!p) continue
       counts.set(p, m[1] === '-' ? 'binary' : { add: Number(m[1]), del: Number(m[2]) })
     }
+    // A changed file the counts do not know: mode-only or unmerged, or the index moved meanwhile.
+    if (check && found.some(f => f.status !== 'added' && !counts.has(f.path))) {
+      const again = await gitBuffer(root, STATUS_ARGS, { maxBytes: o.maxBytes })
+      if (again !== 'too-big' && again !== null && !again.equals(status)) return 'unstable'
+    }
   }
   const files = await mapLimit(found, READ_LIMIT, async (f): Promise<ScannedFile | null> => {
     let c: { add: number, del: number } | 'binary'
@@ -216,13 +239,15 @@ export async function scanChanges(root: string, prefix: string, o: { maxBytes?: 
       // INV-7: a file that could not be read now stays listed, its counts unknown (0) until next time.
       c = r.kind === 'text' ? { add: countLines(r.text), del: 0 } : r.kind === 'error' ? { add: 0, del: 0 } : 'binary'
     } else {
-      // Mode-only and unmerged changes may have no numstat line.
+      // Mode-only changes have a numstat line (0, 0); unmerged files and a moved index do not.
       c = counts.get(f.path) ?? { add: 0, del: 0 }
     }
+    const uncounted = f.status !== 'added' && !counts.has(f.path)
     const file: ScannedFile = c === 'binary'
       ? { path: f.path, status: f.status, add: 0, del: 0, binary: true, sig: '' }
       : { path: f.path, status: f.status, add: c.add, del: c.del, sig: '' }
     file.sig = `${f.status}|${file.add}|${file.del}|${await statSig(root, f.path)}`
+    if (uncounted) file.uncounted = true
     return file
   })
   return files.filter((f): f is ScannedFile => f !== null)
@@ -576,7 +601,14 @@ export class ChangeWatcher extends EventEmitter {
     const fresh: string[] = []
     const stable: StableFile[] = []
     const next = new Map<string, string>()
-    const files: ChangedFile[] = scanned.map(({ sig, ...f }) => {
+    const files: ChangedFile[] = scanned.map(({ sig, uncounted, ...f }) => {
+      // Counts unknown this poll: compared again at the next one, never a change by itself.
+      if (uncounted) {
+        const was = this.sigs.get(f.path)
+        if (was !== undefined) next.set(f.path, was)
+        if (this.yours.get(f.path)) f.yours = true
+        return f
+      }
       next.set(f.path, sig)
       if (!this.baseline && this.sigs.get(f.path) !== sig && !this.held.has(f.path)) {
         fresh.push(f.path)
