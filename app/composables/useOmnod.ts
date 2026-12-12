@@ -63,6 +63,51 @@ export interface TreeEntry { name: string, kind: 'dir' | 'file' | 'link-out' }
 export type Listing = { entries: TreeEntry[] } | { error: string }
 /** The open file of the file view (E03-REQ-02): its text, or why there is none. */
 export interface OpenFile { path: string, text: string | null, binary?: boolean, deleted?: boolean, note?: string }
+/** One matching line of a text search (E03-REQ-05): 1-based `line`, the line cut around the match. */
+export interface SearchHit { path: string, line: number, text: string }
+/**
+ * Find (story 3.2), kept while the sheets are closed, cleared with the project. `nameQuery`: the
+ * Files sheet's name box. `query`: the Search sheet's box. `files`: the project's file list for
+ * name find, fetched once per open project (again when a little old). `text`: the last
+ * text search's results, for `text.q` with its toggles; `capped` when more lines matched, `stopped`
+ * when it ran out of time, `invalid` when Pattern was on and the expression was refused.
+ * `searching`: the text the search on its way is for. `regex` (`.*` Pattern) and `matchCase` (`Aa`):
+ * the text search's toggles, kept on the phone. `nameRegex` and `nameMatchCase`: the name box's own
+ * pair, kept apart. `folded`: the result files whose lines are folded away.
+ */
+export interface Find {
+  nameQuery: string
+  query: string
+  files: { project: string, list: string[], truncated: boolean } | null
+  filesState: 'idle' | 'loading' | 'ready' | 'failed'
+  text: { q: string, regex: boolean, matchCase: boolean, hits: SearchHit[], capped: boolean, stopped: boolean, invalid?: boolean, failed?: boolean } | null
+  searching: string | null
+  regex: boolean
+  matchCase: boolean
+  nameRegex: boolean
+  nameMatchCase: boolean
+  folded: Record<string, true>
+}
+
+/** Where the Search sheet's toggles are kept on the phone; the name box's under their own key. */
+export const FIND_OPTIONS_KEY = 'omnod.find'
+export const NAME_OPTIONS_KEY = 'omnod.findNames'
+function savedOptions(key: string): { regex: boolean, matchCase: boolean } {
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(key) ?? 'null')
+    return { regex: v?.regex === true, matchCase: v?.matchCase === true }
+  } catch {
+    return { regex: false, matchCase: false }
+  }
+}
+function saveOptions(key: string, o: { regex: boolean, matchCase: boolean }) {
+  try { globalThis.localStorage?.setItem(key, JSON.stringify(o)) } catch { /* private mode: not kept */ }
+}
+function savedFindOptions() {
+  const n = savedOptions(NAME_OPTIONS_KEY)
+  return { ...savedOptions(FIND_OPTIONS_KEY), nameRegex: n.regex, nameMatchCase: n.matchCase }
+}
+
 /** One file's staged and working copies, for the diff view. */
 export interface Diff {
   path: string
@@ -131,6 +176,7 @@ interface State {
   /** the file showing in the file view, and its text once it arrives */
   filePath: string | null
   file: OpenFile | null
+  find: Find
 }
 
 const state = reactive<State>({
@@ -163,6 +209,7 @@ const state = reactive<State>({
   openFiles: [],
   filePath: null,
   file: null,
+  find: { nameQuery: '', query: '', files: null, filesState: 'idle', text: null, searching: null, ...savedFindOptions(), folded: {} },
 })
 
 /** How long the Undo notice stays (Q1a: about 8 s; the server keeps the copy a little longer). */
@@ -170,6 +217,39 @@ export const UNDO_SHOW_MS = 8000
 let undoTimer: ReturnType<typeof setTimeout> | null = null
 let noteTimer: ReturnType<typeof setTimeout> | null = null
 let rid = 0
+/** The text search whose reply is wanted; older replies are dropped. */
+let searchRid = 0
+let filesAt = 0
+const FILES_FRESH_MS = 30_000
+
+function clearFind() {
+  searchRid++
+  // The toggles are the phone's, not the project's: they stay.
+  state.find = { nameQuery: '', query: '', files: null, filesState: 'idle', text: null, searching: null, regex: state.find.regex, matchCase: state.find.matchCase, nameRegex: state.find.nameRegex, nameMatchCase: state.find.nameMatchCase, folded: {} }
+}
+
+/** The project's files for name find (the same list as `@`), once per open project. */
+async function loadFindFiles(force = false) {
+  const project = state.project?.path
+  if (!project) return
+  const f = state.find
+  if (f.filesState === 'loading') return
+  // A list a little old is fetched again: the agent adds and removes files.
+  if (!force && f.filesState === 'ready' && f.files?.project === project && Date.now() - filesAt < FILES_FRESH_MS) return
+  f.filesState = 'loading'
+  try {
+    const r = await fetch('/api/files')
+    if (!r.ok) throw new Error(String(r.status))
+    const j = await r.json()
+    // The project switched meanwhile: this list is not the open one's.
+    if (state.find !== f || j.root !== project || state.project?.path !== project) { if (state.find === f) f.filesState = 'idle'; return }
+    f.files = { project, list: Array.isArray(j.files) ? j.files : [], truncated: !!j.truncated }
+    f.filesState = 'ready'
+    filesAt = Date.now()
+  } catch {
+    if (state.find === f) f.filesState = 'failed'
+  }
+}
 const replies = new Map<number, (r: NodReply) => void>()
 
 function showUndo(u: { token: string, what: string } | null) {
@@ -246,6 +326,7 @@ function onMessage(raw: string) {
         state.tree = {}
         state.expanded = {}
         state.openFiles = []
+        clearFind()
         // The server dropped the old project's open file with it.
         state.filePath = null
         state.file = null
@@ -365,6 +446,18 @@ function onMessage(raw: string) {
         }
       }
       break
+    case 'search':
+      // Only the latest search's reply; an older, slower one never overwrites it.
+      if (m.rid !== searchRid || state.find.searching === null) break
+      state.find.searching = null
+      state.find.folded = {}
+      state.find.text = {
+        q: typeof m.q === 'string' ? m.q : '', regex: m.regex === true, matchCase: m.matchCase === true,
+        hits: Array.isArray(m.hits) ? m.hits.filter((h: any) => h && typeof h.path === 'string' && Number.isInteger(h.line) && typeof h.text === 'string') : [],
+        capped: !!m.capped, stopped: !!m.stopped, ...(m.invalid ? { invalid: true } : {}), ...(m.failed ? { failed: true } : {}),
+      }
+      say(state.find.text.invalid ? 'Not a valid pattern' : state.find.text.failed ? 'Search failed' : state.find.text.hits.length ? `${state.find.text.hits.length} matching lines` : 'No lines match')
+      break
     case 'freeze': {
       // The change card's turn ended: its counts are fixed from now on.
       const it = byId.get(m.id)
@@ -412,6 +505,8 @@ function connect() {
     // Replies to a closed socket never come: the nods count as refused.
     for (const done of replies.values()) done({ ok: false, message: 'Not connected.' })
     replies.clear()
+    // A search's reply never comes either.
+    if (state.find.searching !== null) { searchRid++; state.find.searching = null }
     if (state.connected) say('reconnecting')
     state.connected = false
     schedule()
@@ -516,6 +611,38 @@ export function useOmnod() {
       return state.openFiles[i] ?? state.openFiles[i - 1] ?? null
     },
     clearNotice: () => { state.notice = '' },
+    /** Story 3.2: the Files sheet's name box; kept while the sheet is closed. */
+    setNameQuery: (q: string) => { state.find.nameQuery = q },
+    /** The Search sheet's box; kept while the sheet is closed. */
+    setFindQuery: (q: string) => { state.find.query = q },
+    /** The `.*` Pattern and `Aa` Match case toggles, the Search sheet's and the name box's, kept on the phone. */
+    setFindOption: (k: 'regex' | 'matchCase' | 'nameRegex' | 'nameMatchCase', on: boolean) => {
+      state.find[k] = on
+      if (k === 'regex' || k === 'matchCase') saveOptions(FIND_OPTIONS_KEY, { regex: state.find.regex, matchCase: state.find.matchCase })
+      else saveOptions(NAME_OPTIONS_KEY, { regex: state.find.nameRegex, matchCase: state.find.nameMatchCase })
+    },
+    /** Folds every listed file's lines away (`paths`), or unfolds them all (null). */
+    foldAll: (paths: string[] | null) => {
+      state.find.folded = paths ? Object.fromEntries(paths.map(p => [p, true as const])) : {}
+    },
+    /** Folds a result file's lines away, or back. */
+    toggleFold: (path: string) => {
+      if (state.find.folded[path]) delete state.find.folded[path]
+      else state.find.folded[path] = true
+    },
+    /** The project's file list for name find; `force` fetches it afresh. */
+    loadFindFiles,
+    /**
+     * E03-REQ-05: searches the project's text for `q` as typed; the reply lands in `find.text`.
+     * Empty or space-only text searches nothing and clears the results.
+     */
+    searchText: (q: string) => {
+      const id = ++searchRid
+      if (!q.trim()) { state.find.text = null; state.find.searching = null; return false }
+      if (!send({ t: 'search', q, rid: id, regex: state.find.regex, matchCase: state.find.matchCase })) { state.find.searching = null; return false }
+      state.find.searching = q
+      return true
+    },
     /**
      * E02-REQ-05..09: accepts or rejects the open diff's file or one change in it, with the hashes
      * of the copies on screen (INV-4). A stale refusal brings the new diff and a short notice.

@@ -1,5 +1,8 @@
 // The one WebSocket to the phone. The server is the source of truth; the page only renders.
 const queues = new Map<string, Promise<void>>()
+/** Each phone's running text search (story 3.2): a newer one stops it. */
+const searches = new Map<string, AbortController>()
+const stopSearch = (peerId: string) => { searches.get(peerId)?.abort(); searches.delete(peerId) }
 
 export default defineWebSocketHandler({
   upgrade(request) {
@@ -33,6 +36,7 @@ export default defineWebSocketHandler({
   },
 
   close(peer) {
+    stopSearch(peer.id)
     hub.remove(peer.id)
     changeWatcher.unsubscribe(peer.id)
     fileWatcher.unsubscribe(peer.id)
@@ -40,6 +44,7 @@ export default defineWebSocketHandler({
   },
 
   error(peer) {
+    stopSearch(peer.id)
     hub.remove(peer.id)
     changeWatcher.unsubscribe(peer.id)
     fileWatcher.unsubscribe(peer.id)
@@ -153,6 +158,18 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       // E03-REQ-02: this phone gets the file now and again whenever it changes. Read-only.
       await fileWatcher.subscribe(peer, m.path)
       break
+    case 'search': {
+      // E03-REQ-05: the project's text, read-only. Not awaited: a slow search (up to 10 s) never
+      // holds up this phone's next message; its `rid` lets the phone drop a reply it no longer wants.
+      stopSearch(peer.id)
+      const ac = new AbortController()
+      searches.set(peer.id, ac)
+      searchMessage(currentProjectPath(), m, ac.signal)
+        .then((r) => { if (!ac.signal.aborted) hub.send(peer, r) })
+        .catch(() => hub.send(peer, { t: 'search', rid: typeof m.rid === 'number' ? m.rid : undefined, q: typeof m.q === 'string' ? m.q : '', regex: m.regex === true, matchCase: m.matchCase === true, hits: [], capped: false, stopped: false, failed: true }))
+        .finally(() => { if (searches.get(peer.id) === ac) searches.delete(peer.id) })
+      break
+    }
     case 'read_close':
       fileWatcher.unsubscribe(peer.id)
       break

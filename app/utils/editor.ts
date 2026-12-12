@@ -2,8 +2,8 @@
 // theme's syntax colours, a language by file extension, wrapped lines that never scroll sideways,
 // and updates applied as edits so the reader's place stays put.
 import type { Extension } from '@codemirror/state'
-import { EditorState } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { EditorState, StateEffect, StateField } from '@codemirror/state'
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { diff as diffTexts } from '@codemirror/merge'
 import { tags as t } from '@lezer/highlight'
@@ -55,6 +55,8 @@ const codeTheme = EditorView.theme({
   '.cm-content': { padding: '0 0 var(--s4)' },
   '.cm-line': { padding: '0 var(--s2)' },
   '.cm-gutters': { backgroundColor: 'var(--surface-sunken)', border: 'none' },
+  // A text search's hit (story 3.2): the line marked in a neutral tint, with a bar so colour is not the only signal.
+  '.cm-line.cm-hit-line': { backgroundColor: codeTint('--ink-strong', 12), boxShadow: 'inset 3px 0 0 var(--ink-secondary)' },
 }, { dark: true })
 
 /** A read-only, wrapped, themed code view; `label` is its accessible name. Add the language with `codeLanguage`. */
@@ -76,4 +78,29 @@ export const normText = (s: string | null) => (s ?? '').replace(/\r\n?/g, '\n')
 export function textEdits(a: string, b: string) {
   if (a === b) return null
   return diffTexts(a, b, { timeout: 200 }).map(c => ({ from: c.fromA, to: c.toA, insert: b.slice(c.fromB, c.toB) }))
+}
+
+/** Marks one line (1-based; null clears). The mark stays on that line number when the text changes. */
+export const setMarkedLine = StateEffect.define<number | null>()
+const hitLine = Decoration.line({ class: 'cm-hit-line' })
+const lineDeco = (state: EditorState, line: number | null): DecorationSet =>
+  line && line <= state.doc.lines ? Decoration.set([hitLine.range(state.doc.line(line).from)]) : Decoration.none
+
+/** The marked line of a text search's hit (story 3.2): set with `setMarkedLine`. */
+export const markedLine = StateField.define<{ line: number | null, deco: DecorationSet }>({
+  create: () => ({ line: null, deco: Decoration.none }),
+  update(v, tr) {
+    let line = v.line
+    for (const e of tr.effects) if (e.is(setMarkedLine)) line = e.value
+    // A resend of the file keeps the mark on the same line number (not where the edit moved it).
+    return line === v.line && !tr.docChanged ? v : { line, deco: lineDeco(tr.state, line) }
+  },
+  provide: f => EditorView.decorations.from(f, v => v.deco),
+})
+
+/** The effects that mark `line` and bring it to the middle of the view; none for a line the text lacks. */
+export function markLine(state: EditorState, line: number | null | undefined): StateEffect<unknown>[] {
+  if (!line || line < 1) return [setMarkedLine.of(null)]
+  if (line > state.doc.lines) return [setMarkedLine.of(line)]
+  return [setMarkedLine.of(line), EditorView.scrollIntoView(state.doc.line(line).from, { y: 'center' })]
 }

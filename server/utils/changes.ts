@@ -11,6 +11,7 @@ import { createReadStream, promises as fsp } from 'node:fs'
 import { join, sep } from 'node:path'
 import { gitBuffer, gitPrefix, gitWrite, indexEntry, isOid, pathInside, splitNul, vetSnapshot, type ChangeSnapshot, type IndexEntry } from './git'
 import { hub, type HubPeer } from './hub'
+import { nameOrder, treeOrder } from '../../shared/order'
 
 export const POLL_MS = 1500
 /** Bigger files, and files with a NUL byte, are listed without a diff. */
@@ -604,23 +605,5 @@ export class ChangeWatcher extends EventEmitter {
 /** The one watcher of the alpha: the current project's, for every connected phone. */
 export const changeWatcher = new ChangeWatcher(hub)
 
-/**
- * Project-tree order, as a file explorer shows it: segment by segment, folders before files at
- * each level, then by name (case-insensitive). The user asked for it (2026-12-11).
- */
-export function treeOrder(a: string, b: string): number {
-  const x = a.split('/'), y = b.split('/')
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const xDir = i < x.length - 1, yDir = i < y.length - 1
-    if (x[i] === y[i]) continue
-    if (xDir !== yDir) return xDir ? -1 : 1
-    return nameOrder(x[i]!, y[i]!)
-  }
-  return x.length - y.length
-}
-
-/** Two names in one folder, as treeOrder compares them: case-insensitive and numeric, then exact. */
-export function nameOrder(a: string, b: string): number {
-  const c = a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
-  return c || (a < b ? -1 : a > b ? 1 : 0)
-}
+/** Project-tree order (shared with the phone's find box, which breaks its ties with it). */
+export { nameOrder, treeOrder }

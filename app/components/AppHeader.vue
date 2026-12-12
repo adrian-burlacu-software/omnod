@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-type Go = 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' | 'files'
+type Go = 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' | 'files' | 'search'
 const props = defineProps<{
   project: string | null, working: boolean, waiting: boolean, changes: number | 'many' | null, view: Go | 'file'
   /** the file view's open files, and the one showing */

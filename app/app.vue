@@ -4,16 +4,19 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { sameMoment, type ChangeMoment } from '~/composables/useOmnod'
 
 type View = 'chat' | 'projects' | 'sessions' | 'settings'
-type Go = View | 'changes' | 'files'
+type Go = View | 'changes' | 'files' | 'search'
+type SheetK = 'changes' | 'files' | 'search'
+const isSheet = (k: string | undefined): k is SheetK => k === 'changes' || k === 'files' || k === 'search'
 type Overlay = 'projects' | 'sessions' | 'settings'
 /**
  * The layers over chat, bottom first. Each has its own history entry, which carries the whole
  * stack, so Android back and ‹ step back through exactly what was shown. A full-screen overlay is
  * always alone; otherwise sheets (Changes, Files) and screens (a diff, the file view) stack: a
  * sheet opens over the screen under it, and a screen opened from a sheet has the sheet under it.
- * A diff with `moment` is a change card's then-diff (story 2.4).
+ * A diff with `moment` is a change card's then-diff (story 2.4); a file with `line` was opened from
+ * a text search's hit (story 3.2) and shows that line marked.
  */
-type Layer = { k: Overlay | 'changes' | 'files' } | { k: 'diff' | 'file', path: string, moment?: ChangeMoment }
+type Layer = { k: Overlay | SheetK } | { k: 'diff' | 'file', path: string, moment?: ChangeMoment, line?: number }
 
 const omnod = useOmnod()
 const s = omnod.state
@@ -45,7 +48,7 @@ const screen = computed(() => {
   return null
 })
 /** The sheet showing: the top layer, when it is one. */
-const sheet = computed<'changes' | 'files' | null>(() => { const t = stack.value.at(-1); return t?.k === 'changes' || t?.k === 'files' ? t.k : null })
+const sheet = computed<SheetK | null>(() => { const t = stack.value.at(-1); return t && isSheet(t.k) ? t.k : null })
 const menuView = computed<Go | 'file'>(() => {
   const t = stack.value.at(-1)
   if (!t || isOverlay(t)) return view.value
@@ -57,6 +60,7 @@ const diffFile = computed(() => s.changes?.files.find(f => f.path === s.diffPath
 
 const sameLayer = (a: Layer, b: Layer) => a.k === b.k && ('path' in a ? a.path : '') === ('path' in b ? b.path : '')
   && sameMoment('moment' in a ? a.moment : null, 'moment' in b ? b.moment : null)
+  && ('line' in a ? a.line : undefined) === ('line' in b ? b.line : undefined)
 const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 /** A then-diff's moment from a history entry: kept only with good ids. */
 function parseAt(v: unknown): ChangeMoment | undefined {
@@ -79,9 +83,11 @@ function parseStack(v: unknown): Layer[] {
     if (k === 'diff' || k === 'file') {
       if (typeof path !== 'string') return []
       const moment = k === 'diff' ? parseAt((l as any).moment) : undefined
-      out.push(moment ? { k, path, moment } : { k, path })
+      const line = (l as any).line
+      if (k === 'file' && Number.isInteger(line) && line > 0) out.push({ k, path, line })
+      else out.push(moment ? { k, path, moment } : { k, path })
     }
-    else if (['projects', 'sessions', 'settings', 'changes', 'files'].includes(k)) out.push({ k })
+    else if (['projects', 'sessions', 'settings', 'changes', 'files', 'search'].includes(k)) out.push({ k })
     else return []
   }
   return out
@@ -124,11 +130,11 @@ const back = () => history.back()
 /** What a sheet opens over: the screen at the top (sheets above it close), or chat. */
 function sheetBase(): Layer[] {
   const st = [...stack.value]
-  while (st.length && (st.at(-1)!.k === 'changes' || st.at(-1)!.k === 'files')) st.pop()
+  while (st.length && isSheet(st.at(-1)!.k)) st.pop()
   const t = st.at(-1)
   return t && (t.k === 'file' || t.k === 'diff') ? st : []
 }
-function openSheet(k: 'changes' | 'files') {
+function openSheet(k: SheetK) {
   const st = stack.value
   const t = st.at(-1)
   if (t?.k === k) return
@@ -153,16 +159,21 @@ function openDiff(path: string, at?: ChangeMoment) {
 function openCurrentDiff() {
   if (s.diffPath) openDiff(s.diffPath)
 }
-/** E03-REQ-02: from the Files sheet the file opens with the sheet under it for ‹ back. */
-function openFile(path: string) {
+/**
+ * E03-REQ-02: from the Files sheet the file opens with the sheet under it for ‹ back. A text hit
+ * from the Search sheet (E03-REQ-05) brings its `line`, shown marked, and opens over that sheet so
+ * ‹ back returns to the results.
+ */
+function openFile(path: string, line?: number) {
   if (overlay.value) return
   const st = stack.value
-  navigate(st.at(-1)?.k === 'files' ? [...st, { k: 'file', path }] : [{ k: 'file', path }])
+  const l: Layer = line && Number.isInteger(line) && line > 0 ? { k: 'file', path, line } : { k: 'file', path }
+  navigate(st.at(-1)?.k === 'files' || st.at(-1)?.k === 'search' ? [...st, l] : [l])
 }
 /** ☰ an open file, or another tab: the file view shows it in place of the one showing. */
 function showFile(path: string) {
   const st = [...stack.value]
-  while (st.length && (st.at(-1)!.k === 'changes' || st.at(-1)!.k === 'files')) st.pop()
+  while (st.length && isSheet(st.at(-1)!.k)) st.pop()
   const t = st.at(-1)
   if (isOverlay(t)) st.pop()
   navigate(t?.k === 'file' ? [...st.slice(0, -1), { k: 'file', path }] : [...st, { k: 'file', path }])
@@ -195,7 +206,7 @@ const emptyText = computed(() => {
 })
 
 function go(v: Go) {
-  if (v === 'changes' || v === 'files') openSheet(v)
+  if (isSheet(v)) openSheet(v)
   else if (v === 'chat') navigate([])
   else navigate([{ k: v }])
 }
@@ -439,6 +450,7 @@ function onGo(v: Go | (() => void)) {
       v-else-if="screen?.k === 'file' && s.filePath"
       :path="s.filePath"
       :file="s.file"
+      :line="screen?.k === 'file' && screen.path === s.filePath ? screen.line : undefined"
       :files="s.openFiles"
       @back="back"
       @select="showFile"
@@ -457,6 +469,14 @@ function onGo(v: Go | (() => void)) {
       :tree="s.tree"
       :expanded="s.expanded"
       :changes="s.changes"
+      :project="s.project?.path ?? null"
+      :find="s.find"
+      @open="p => openFile(p)"
+      @close="back"
+    />
+    <SearchSheet
+      v-else-if="sheet === 'search'"
+      :find="s.find"
       :project="s.project?.path ?? null"
       @open="openFile"
       @close="back"

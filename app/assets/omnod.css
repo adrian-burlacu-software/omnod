@@ -454,3 +454,32 @@ button:disabled { cursor: default; opacity: 0.55; }
 .menu .menu-file { padding: var(--s1) var(--s3) var(--s1) calc(var(--s3) + var(--s4)); }
 .menu-file .cname { font-size: 0.8125rem; }
 .ftab-dir { margin-left: var(--s1); }
+
+/* Find (story 3.2): the find box on top of the Files sheet, its toggles, file names and matching lines */
+.find-row { display: flex; align-items: center; gap: var(--s1); }
+.find-field { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
+.find-field::-webkit-search-cancel-button { display: none; }
+/* Small, in one row: they cost little height; each still a 44px target (DESIGN.md, Layout) */
+.find-opts { display: flex; gap: var(--s1); margin-top: calc(-1 * var(--s2)); }
+.find-opt {
+  min-width: var(--touch); min-height: var(--touch); padding: 0 var(--s2);
+  background: none; border: 0; border-radius: var(--r-sm);
+  color: var(--ink-secondary); font: 0.8125rem/1 var(--font-mono);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.find-opt-end { margin-left: auto; }
+.find-opt[aria-pressed="true"] { color: var(--ink-strong); background: var(--surface-raised); border: 1px solid var(--border-frame); }
+.find-list button { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
+.find-groups > li + li { border-top: 1px solid var(--border-frame); }
+.find-groups button.find-file { display: flex; align-items: center; gap: var(--s2); padding-left: var(--s2); }
+.find-file-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.find-count { flex: none; color: var(--ink-secondary); font: 0.8125rem/1.3 var(--font-mono); }
+.find-lines { list-style: none; margin: 0; padding: 0; }
+.find-groups button.find-hit { display: flex; align-items: baseline; gap: var(--s2); padding-left: var(--s3); }
+.find-line { flex: none; min-width: 2.5em; text-align: right; color: var(--ink-secondary); font: 0.8125rem/1.4 var(--font-mono); }
+.find-text {
+  flex: 1; min-width: 0;
+  color: var(--ink-primary); font: 0.8125rem/1.4 var(--font-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.find-text mark, .find-text-name mark { background: color-mix(in srgb, var(--ink-strong) 22%, transparent); color: var(--ink-strong); border-radius: var(--r-sm); }

@@ -3,7 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 
 import { baseName, dirName } from '~/utils/changes'
 
-type Go = 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' | 'files'
+type Go = 'chat' | 'projects' | 'sessions' | 'settings' | 'changes' | 'files' | 'search'
 const props = defineProps<{ view: Go | 'file', files?: readonly string[], file?: string | null }>()
 const emit = defineEmits<{ go: [view: Go], file: [path: string] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -60,6 +60,11 @@ function onKey(e: KeyboardEvent) {
     <li role="none">
       <button role="menuitem" :aria-current="props.view === 'files' ? 'true' : undefined" @click="go('files')">
         <span>Files</span><span aria-hidden="true">☷</span>
+      </button>
+    </li>
+    <li role="none">
+      <button role="menuitem" :aria-current="props.view === 'search' ? 'true' : undefined" @click="go('search')">
+        <span>Search</span><span aria-hidden="true">⌕</span>
       </button>
     </li>
     <li v-for="f in props.files ?? []" :key="f" role="none">

@@ -3,13 +3,14 @@
 // and languages (utils/editor.ts), wrapped lines and no sideways scrolling. The server resends the
 // file when it changes; an update is applied as edits, so the reader keeps their place. Tabs for
 // every open file and ‹ back sit on top (E03-REQ-03). Never edits or saves (story 3.3 does).
+// `line` (a text search's hit, story 3.2): once the text is in, that line is centred and marked.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { OpenFile } from '~/composables/useOmnod'
-import { codeLanguage, normText, readOnlyCode, textEdits } from '~/utils/editor'
+import { codeLanguage, markedLine, markLine, normText, readOnlyCode, textEdits } from '~/utils/editor'
 
-const props = defineProps<{ path: string, file: OpenFile | null, files: readonly string[] }>()
+const props = defineProps<{ path: string, file: OpenFile | null, files: readonly string[], line?: number }>()
 const emit = defineEmits<{ back: [], select: [path: string], close: [path: string] }>()
 const host = ref<HTMLElement | null>(null)
 const backBtn = ref<HTMLButtonElement | null>(null)
@@ -27,17 +28,27 @@ async function render() {
   if (!view) {
     view = new EditorView({
       parent: host.value,
-      state: EditorState.create({ doc: text, extensions: [...readOnlyCode(props.path), lang.of([])] }),
+      state: EditorState.create({ doc: text, extensions: [...readOnlyCode(props.path), markedLine, lang.of([])] }),
     })
+    showLine()
     const path = props.path
     langFor = path
     const ext = await codeLanguage(path)
-    if (view && langFor === path) view.dispatch({ effects: lang.reconfigure(ext) })
+    if (view && langFor === path) {
+      view.dispatch({ effects: lang.reconfigure(ext) })
+      // The language can change line heights a little: centre the hit again.
+      showLine()
+    }
     return
   }
   // The agent changed the file: edits in place, so the scroll position stays.
   const changes = textEdits(view.state.doc.toString(), text)
   if (changes) view.dispatch({ changes })
+}
+
+/** Centres and marks the `line` prop's line (or clears the mark). */
+function showLine() {
+  if (view) view.dispatch({ effects: markLine(view.state, props.line) })
 }
 
 function destroy() {
@@ -48,6 +59,7 @@ function destroy() {
 
 watch(() => props.path, () => destroy())
 watch(() => props.file, () => { void nextTick(render) })
+watch(() => props.line, () => showLine())
 onMounted(() => {
   backBtn.value?.focus({ preventScroll: true })
   void render()
