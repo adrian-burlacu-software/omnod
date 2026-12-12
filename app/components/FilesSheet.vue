@@ -10,6 +10,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useOmnod, type Changes, type Find, type Listing, type TreeEntry } from '~/composables/useOmnod'
 import { baseName, dirName } from '~/utils/changes'
 import { markParts, matchFiles } from '~/utils/find'
+import { usePinch } from '~/composables/usePinch'
 
 const props = defineProps<{
   tree: Readonly<Record<string, Listing>>
@@ -21,6 +22,9 @@ const props = defineProps<{
 const emit = defineEmits<{ open: [path: string], close: [] }>()
 const omnod = useOmnod()
 const title = ref<HTMLElement | null>(null)
+const sheet = ref<HTMLElement | null>(null)
+// Pinch the list's text to size it (Files, Search, Changes, Sessions and Projects share the size).
+usePinch(sheet, 'lists', { anchor: 'li, p' })
 /** The link-out row last tapped, which says why it does not open. */
 const refused = ref<string | null>(null)
 
@@ -115,7 +119,7 @@ watch(() => omnod.state.busy, (b, was) => { if (was && !b) { refresh(); if (find
 
 <template>
   <div class="scrim" aria-hidden="true" @click="emit('close')" />
-  <aside id="files-sheet" class="sheet left" role="dialog" aria-labelledby="files-title" @keydown.esc="emit('close')">
+  <aside id="files-sheet" ref="sheet" class="sheet left list-zoom" role="dialog" aria-labelledby="files-title" @keydown.esc="emit('close')">
     <div class="sheet-head">
       <h1 id="files-title" ref="title" tabindex="-1">Files</h1>
       <button class="iconbtn" aria-label="Close Files" @click="emit('close')">✕</button>

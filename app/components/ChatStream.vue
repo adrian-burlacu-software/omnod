@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useChatScale } from '~/composables/useChatScale'
+import { usePinch } from '~/composables/usePinch'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Card, ChangeMoment, Item } from '~/composables/useOmnod'
 
@@ -13,13 +13,23 @@ const inner = ref<HTMLElement | null>(null)
 let pinned = true
 let ro: ResizeObserver | null = null
 
+let lastTop = 0
+/**
+ * Following the end: only the reader moving up stops it, never content growing. A scroll event can
+ * land between a render that adds more than 48 px (a burst of change cards) and the resize
+ * callback that follows the end; judging by distance alone would stop following there.
+ */
 const onScroll = () => {
   const el = scroller.value
-  if (el) pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+  if (!el) return
+  const top = el.scrollTop
+  if (el.scrollHeight - top - el.clientHeight < 48) pinned = true
+  else if (top < lastTop - 2 && !zoom.pinching()) pinned = false
+  lastTop = top
 }
 const toBottom = () => {
   const el = scroller.value
-  if (el && pinned) el.scrollTop = el.scrollHeight
+  if (el && pinned) { el.scrollTop = el.scrollHeight; lastTop = el.scrollTop }
 }
 
 onMounted(() => {
@@ -37,52 +47,13 @@ const lastId = () => {
 }
 
 // Pinch to zoom the chat text only (the page itself does not zoom). One finger still scrolls.
-const zoom = useChatScale()
-const touches = new Map<number, { x: number, y: number }>()
-let pinch: { dist: number, scale: number } | null = null
-const spread = () => {
-  const [a, b] = [...touches.values()]
-  return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
-}
-const centre = () => {
-  const [a, b] = [...touches.values()]
-  return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null
-}
-function onDown(e: PointerEvent) {
-  if (e.pointerType !== 'touch') return
-  touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  if (touches.size === 2) {
-    const d = spread()
-    pinch = d > 0 ? { dist: d, scale: zoom.state.scale } : null
-  }
-}
-function onMove(e: PointerEvent) {
-  if (!touches.has(e.pointerId)) return
-  touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  if (!pinch || touches.size !== 2) return
-  const c = centre()
-  const el = scroller.value
-  // Keep the reader's place: the entry under the pinch centre stays where it is on screen.
-  const anchor = c && el && !pinned
-    ? (document.elementFromPoint(c.x, c.y)?.closest('.stream-inner > *') as HTMLElement | null)
-    : null
-  const before = anchor?.getBoundingClientRect().top
-  zoom.set(pinch.scale * (spread() / pinch.dist), false)
-  if (anchor && el && before !== undefined) el.scrollTop += anchor.getBoundingClientRect().top - before
-}
-function onUp(e: PointerEvent) {
-  if (!touches.delete(e.pointerId)) return
-  if (pinch && touches.size < 2) {
-    pinch = null
-    zoom.set(zoom.state.scale) // saved once the pinch ends
-  }
-}
+// Keep the reader's place: the entry under the pinch centre stays where it is on screen (unless the
+// chat is pinned to its end, which it then follows).
+const zoom = usePinch(scroller, 'chat', { anchor: '.stream-inner > *', keepPlace: () => !pinned })
 </script>
 
 <template>
-  <main ref="scroller" class="stream" aria-label="Conversation" @scroll.passive="onScroll"
-    @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp"
-  >
+  <main ref="scroller" class="stream" aria-label="Conversation" @scroll.passive="onScroll">
     <div ref="inner" class="stream-inner">
       <p v-if="empty && !items.length && !cards.length" class="empty">{{ empty }}</p>
       <slot v-if="!items.length && !cards.length" name="empty" />

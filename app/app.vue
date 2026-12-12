@@ -2,6 +2,7 @@
 // The Chat surface (EXPERIENCE.md option E, alpha scope): header, stream, cards, prompt bar, project picker.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isDirty, sameMoment, type ChangeMoment } from '~/composables/useOmnod'
+import { mapLine, normText } from '~/utils/editor'
 
 type View = 'chat' | 'projects' | 'sessions' | 'settings'
 type Go = View | 'changes' | 'files' | 'search'
@@ -26,7 +27,7 @@ const isOverlay = (l: Layer | undefined): l is { k: Overlay } => !!l && (l.k ===
 const overlay = computed<Overlay | null>(() => { const l = stack.value[0]; return isOverlay(l) ? l.k : null })
 useKeepAwake()
 useAppHeight()
-useChatScale()
+useTextScale()
 useFullscreen()
 // At most one of the menu and the agent pop-over is open; opening one closes the other.
 const layer = ref<null | 'menu' | 'agent'>(null)
@@ -162,14 +163,35 @@ function openCurrentDiff() {
 /**
  * E03-REQ-02: from the Files sheet the file opens with the sheet under it for ‹ back. A text hit
  * from the Search sheet (E03-REQ-05) brings its `line`, shown marked, and opens over that sheet so
- * ‹ back returns to the results.
+ * ‹ back returns to the results. A double tap on a diff's line does the same over the diff, so
+ * ‹ back returns to the diff; the file opens read-only there, never in edit mode.
  */
-function openFile(path: string, line?: number) {
+function openFile(path: string, line?: number, from?: string) {
   if (overlay.value) return
+  // A then-diff's line counts in that moment's text: it is found in today's file once it is in.
+  jump.value = from !== undefined && line ? { path, line, from } : null
   const st = stack.value
+  const top = st.at(-1)?.k
   const l: Layer = line && Number.isInteger(line) && line > 0 ? { k: 'file', path, line } : { k: 'file', path }
-  navigate(st.at(-1)?.k === 'files' || st.at(-1)?.k === 'search' ? [...st, l] : [l])
+  if (top === 'diff' && s.drafts[path]?.editing) omnod.stopEdit(path)
+  navigate(top === 'files' || top === 'search' || top === 'diff' ? [...st, l] : [l])
 }
+/** A then-diff's double-tapped line (`from`: the moment's text), and that line in today's file once mapped. */
+const jump = ref<{ path: string, line: number, from: string, mapped?: number } | null>(null)
+watch(() => [s.file, jump.value] as const, () => {
+  const j = jump.value
+  const f = s.file
+  if (!j || j.mapped !== undefined || !f || f.path !== j.path || f.deleted) return
+  j.mapped = f.text === null ? j.line : mapLine(normText(j.from), normText(f.text), j.line)
+}, { deep: false })
+/** The line the file view marks: a search hit's or live diff's as is; a then-diff's once mapped. */
+const fileLine = computed(() => {
+  const scr = screen.value
+  if (scr?.k !== 'file' || scr.path !== s.filePath || !scr.line) return undefined
+  const j = jump.value
+  if (j && j.path === scr.path && j.line === scr.line) return j.mapped
+  return scr.line
+})
 /** ☰ an open file, or another tab: the file view shows it in place of the one showing. */
 function showFile(path: string) {
   const st = [...stack.value]
@@ -462,14 +484,16 @@ function onGo(v: Go | (() => void)) {
       :diff="s.diff"
       :file="diffFile"
       :then="!!s.diffAt"
+      :at="s.diffAt"
       @back="back"
       @current="openCurrentDiff"
+      @open="openFile"
     />
     <LazyFileView
       v-else-if="screen?.k === 'file' && s.filePath"
       :path="s.filePath"
       :file="s.file"
-      :line="screen?.k === 'file' && screen.path === s.filePath ? screen.line : undefined"
+      :line="fileLine"
       :files="s.openFiles"
       :draft="s.drafts[s.filePath] ?? null"
       :dirty="dirtyFiles"

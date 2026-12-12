@@ -9,11 +9,15 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useOmnod, type Find, type SearchHit } from '~/composables/useOmnod'
 import { baseName, dirName } from '~/utils/changes'
 import { groupHits, markParts } from '~/utils/find'
+import { usePinch } from '~/composables/usePinch'
 
 const props = defineProps<{ find: Readonly<Find>, project: string | null }>()
 const emit = defineEmits<{ open: [path: string, line: number], close: [] }>()
 const omnod = useOmnod()
 const title = ref<HTMLElement | null>(null)
+const sheet = ref<HTMLElement | null>(null)
+// Pinch the list's text to size it (Files, Search, Changes, Sessions and Projects share the size).
+usePinch(sheet, 'lists', { anchor: 'li, p' })
 /** The last search could not be sent (no connection). */
 const notSent = ref(false)
 
@@ -63,7 +67,7 @@ onMounted(() => {
 
 <template>
   <div class="scrim" aria-hidden="true" @click="emit('close')" />
-  <aside id="search-sheet" class="sheet left" role="dialog" aria-labelledby="search-title" @keydown.esc="emit('close')">
+  <aside id="search-sheet" ref="sheet" class="sheet left list-zoom" role="dialog" aria-labelledby="search-title" @keydown.esc="emit('close')">
     <div class="sheet-head">
       <h1 id="search-title" ref="title" tabindex="-1">Search</h1>
       <button class="iconbtn" aria-label="Close Search" @click="emit('close')">✕</button>

@@ -4,10 +4,14 @@
 import { nextTick, onMounted, ref } from 'vue'
 import type { Changes } from '~/composables/useOmnod'
 import { baseName, changeWords, dirName } from '~/utils/changes'
+import { usePinch } from '~/composables/usePinch'
 
 defineProps<{ changes: Changes | null, project: string | null }>()
 const emit = defineEmits<{ open: [path: string], close: [] }>()
 const title = ref<HTMLElement | null>(null)
+const sheet = ref<HTMLElement | null>(null)
+// Pinch the list's text to size it (Files, Search, Changes, Sessions and Projects share the size).
+usePinch(sheet, 'lists', { anchor: 'li, p' })
 
 // Focus moves into the opened sheet.
 onMounted(() => nextTick(() => title.value?.focus({ preventScroll: true })))
@@ -15,7 +19,7 @@ onMounted(() => nextTick(() => title.value?.focus({ preventScroll: true })))
 
 <template>
   <div class="scrim" aria-hidden="true" @click="emit('close')" />
-  <aside id="changes-sheet" class="sheet" role="dialog" aria-labelledby="changes-title" @keydown.esc="emit('close')">
+  <aside id="changes-sheet" ref="sheet" class="sheet list-zoom" role="dialog" aria-labelledby="changes-title" @keydown.esc="emit('close')">
     <div class="sheet-head">
       <h1 id="changes-title" ref="title" tabindex="-1">
         Changes<span v-if="changes?.files.length" class="sheet-count"> {{ changes.files.length }}</span>
@@ -45,5 +49,5 @@ onMounted(() => nextTick(() => title.value?.focus({ preventScroll: true })))
 </template>
 
 <style scoped>
-.cyours { flex: none; margin-left: auto; padding: 0 var(--s1); border: 1px solid var(--border-frame); border-radius: var(--r-sm); color: var(--ink-secondary); font: 0.75rem/1.4 var(--font-mono); }
+.cyours { flex: none; margin-left: auto; padding: 0 var(--s1); border: 1px solid var(--border-frame); border-radius: var(--r-sm); color: var(--ink-secondary); font: calc(0.75 * var(--lu, 1rem))/1.4 var(--font-mono); }
 </style>

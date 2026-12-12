@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { AgentState } from '~/composables/useOmnod'
+import { usePinch } from '~/composables/usePinch'
 
 const props = defineProps<{ agent: AgentState, current: string | null, notice: string, connected: boolean, createError: string }>()
 const emit = defineEmits<{ pick: [path: string], recheck: [], create: [name: string], editName: [] }>()
+// Pinch the list's text to size it (Files, Search, Changes, Sessions and Projects share the size).
+const pickerEl = ref<HTMLElement | null>(null)
+usePinch(pickerEl, 'lists', { anchor: 'li, p' })
 
 // E02-REQ-11: New project. The server checks the name; its refusal shows under the field.
 const newName = ref('')
@@ -54,7 +58,7 @@ const status = computed(() => {
 </script>
 
 <template>
-  <section class="picker" aria-labelledby="picker-title">
+  <section ref="pickerEl" class="picker list-zoom" aria-labelledby="picker-title">
     <h1 id="picker-title">Pick a project</h1>
     <p class="status-line" :class="status.cls" role="status">{{ status.text }}</p>
     <div v-if="agent === 'not-found' || agent === 'signed-out'" class="row">

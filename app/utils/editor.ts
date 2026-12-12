@@ -53,7 +53,9 @@ export const codeTint = (v: string, pct: number) => `color-mix(in srgb, var(${v}
 export const ZEBRA_RULE = '.cm-line.cm-zebra:not(.cm-changedLine):not(.cm-hit-line)'
 
 const codeTheme = EditorView.theme({
-  '&': { color: 'var(--ink-primary)', backgroundColor: 'var(--surface-base)', height: '100%', fontSize: '0.875rem' },
+  // The code text size (Settings' Code row, or a pinch on the code): `--code-scale` on the page root.
+  // After it changes, call `requestMeasure()` so CodeMirror measures its lines again.
+  '&': { color: 'var(--ink-primary)', backgroundColor: 'var(--surface-base)', height: '100%', fontSize: 'calc(0.875rem * var(--code-scale, 1))' },
   '&.cm-focused': { outline: 'none' },
   '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
   '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5' },
@@ -167,4 +169,37 @@ export function markLine(state: EditorState, line: number | null | undefined): S
   if (!line || line < 1) return [setMarkedLine.of(null)]
   if (line > state.doc.lines) return [setMarkedLine.of(line)]
   return [setMarkedLine.of(line), EditorView.scrollIntoView(state.doc.line(line).from, { y: 'center' })]
+}
+
+/**
+ * Line `line` (1-based) of text `a`, found in text `b`: the same line after the edits between them.
+ * A line that is gone or rewritten lands where its change now sits (the nearest surviving line).
+ * Used when a then-diff's line opens today's file (double tap, 2026-12-12).
+ */
+export function mapLine(a: string, b: string, line: number): number {
+  if (a === b) return line
+  let pos = 0
+  for (let n = 1; n < line; n++) {
+    const nl = a.indexOf('\n', pos)
+    if (nl < 0) break
+    pos = nl + 1
+  }
+  const lineOf = (at: number) => {
+    const to = Math.max(0, Math.min(at, b.length))
+    let n = 1
+    for (let k = b.indexOf('\n'); k !== -1 && k < to; k = b.indexOf('\n', k + 1)) n++
+    return n
+  }
+  let delta = 0
+  for (const c of diffTexts(a, b, { timeout: 200 })) {
+    // Wholly before the line's start (an insertion right at it pushes the line down too).
+    if (c.toA <= pos) {
+      delta += (c.toB - c.fromB) - (c.toA - c.fromA)
+      continue
+    }
+    // The line's start was removed or rewritten: where that change now sits.
+    if (c.fromA <= pos) return lineOf(c.fromB)
+    break
+  }
+  return lineOf(pos + delta)
 }

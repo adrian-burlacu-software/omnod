@@ -60,6 +60,8 @@ export interface DiffMessage {
   then?: true
   /** with `then`: the moment's ids, echoed so the phone shows only the moment it asked for */
   at?: ChangeSnapshot
+  /** with `then`: the moment is the same as now (index entry and working file), so the phone opens the live diff */
+  current?: true
 }
 
 
@@ -389,8 +391,30 @@ export async function readThenDiff(root: string | null, rel: string, at: unknown
   const staged = snap.staged ? await readBlob(root, snap.staged) : ''
   const working = snap.working ? await readBlob(root, snap.working) : null
   if (staged === 'missing' || working === 'missing') return msg({ note: GONE_VERSION })
-  if (staged === 'binary' || working === 'binary') return msg({ binary: true })
-  return msg({ staged, working })
+  const now = await sameAsNow(root, rel, snap).catch(() => false) ? { current: true as const } : {}
+  if (staged === 'binary' || working === 'binary') return msg({ binary: true, ...now })
+  return msg({ staged, working, ...now })
+}
+
+/**
+ * The user, 2026-12-12: a change card whose moment is the same as now opens the live diff, with its
+ * nod bar. Same as now: the moment's staged id is the index entry's blob (both absent for an
+ * untracked file), and its working id is the working file's blob (`hash-object --path=<p> --stdin`,
+ * without -w: nothing is written; both absent when the file is gone). Anything unsure is not the same.
+ */
+export async function sameAsNow(root: string, rel: string, snap: ChangeSnapshot): Promise<boolean> {
+  // An unresolvable root reads every file as missing: that is not "deleted now".
+  if (!pathInside(rel) || !(await realRoot(root))) return false
+  const entry = await indexEntry(root, rel)
+  if (entry === undefined || entry?.conflict) return false
+  if ((entry?.oid || undefined) !== (snap.staged || undefined)) return false
+  const working = await readWorking(root, rel)
+  if (working.kind === 'missing') return !snap.working
+  if (working.kind !== 'text' || !snap.working) return false
+  // A clean filter is an external program: such files never had snapshots, and are not hashed here.
+  if ((await filteredPaths(root, [rel])).has(rel)) return false
+  const r = await gitWrite(root, ['hash-object', `--path=${rel}`, '--stdin'], { input: working.buf })
+  return r.code === 0 && r.stdout.trim() === snap.working
 }
 
 interface Sink {

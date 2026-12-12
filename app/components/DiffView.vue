@@ -1,3 +1,8 @@
+<script lang="ts">
+/** The diffs' places while the file view opened from them shows (see savePlace). */
+const places = new Map<string, { top: number, current: number }>()
+</script>
+
 <script setup lang="ts">
 // One file's diff, full width over chat (Q1b): git's staged copy against the working file, in a
 // read-only CodeMirror unified merge view. One column fits the phone's width; wrap and line numbers
@@ -6,18 +11,24 @@
 // The nod bar (story 2.2) sits on top: next change steps through the view's own chunks, the one in
 // view is outlined, and after a nod the view stays at the next remaining change.
 // A change card's then-diff (story 2.4, `then`) is history: "As it was then", no nod bar, and a
-// "Current diff" button while the file has a live change, which opens the live diff instead.
+// "Current diff" button while the file has a live change, which opens the live diff instead; a
+// moment that is the same as now (the server's `current`) opens the live diff at once.
+// Pinching the code sizes it (shared with the file view); double-tapping a line opens the file view
+// there, read-only (a removed line: the line its removal sits before).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChangeSet, Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { BlockType, EditorView, layer, RectangleMarker } from '@codemirror/view'
 import { getChunks, getOriginalDoc, originalDocChangeEffect, unifiedMergeView, type Chunk } from '@codemirror/merge'
 import { codeLanguage, codeTint as tint, codeViewOptions, normText as norm, readOnlyCode, textEdits as edit } from '~/utils/editor'
 import { useCodeView } from '~/composables/useCodeView'
-import { useOmnod, type ChangedFile, type Diff } from '~/composables/useOmnod'
+import { useOmnod, type ChangedFile, type ChangeMoment, type Diff } from '~/composables/useOmnod'
 import { baseName, changeWords, dirName, nextChange } from '~/utils/changes'
+import { usePinch } from '~/composables/usePinch'
+import { DoubleTap } from '~/utils/doubleTap'
 
-const props = defineProps<{ path: string, diff: Diff | null, file: ChangedFile | null, then?: boolean }>()
-const emit = defineEmits<{ back: [], current: [] }>()
+const props = defineProps<{ path: string, diff: Diff | null, file: ChangedFile | null, then?: boolean, at?: ChangeMoment | null }>()
+/** `open`: a double-tapped line; `from`, a then-diff's working text, which that line counts in. */
+const emit = defineEmits<{ back: [], current: [], open: [path: string, line: number, from?: string] }>()
 const omnod = useOmnod()
 const host = ref<HTMLElement | null>(null)
 const backBtn = ref<HTMLButtonElement | null>(null)
@@ -118,7 +129,10 @@ async function render() {
     langFor = path
     syncChunks()
     const ext = await codeLanguage(path)
-    if (view && langFor === path) view.dispatch({ effects: lang.reconfigure(ext) })
+    if (view && langFor === path) {
+      view.dispatch({ effects: lang.reconfigure(ext) })
+      restorePlace()
+    }
     return
   }
   // E02-REQ-03: an update is an edit to both copies, so the reader's place stays put.
@@ -216,8 +230,73 @@ async function nodChange(verdict: 'accept' | 'reject') {
   }
 }
 
+// Pinch the code to size it (the file view shares the size); the line under the fingers stays put.
+const codeSize = usePinch(host, 'code', { anchor: '.cm-line', scroller: () => view?.scrollDOM ?? null })
+// A new size (a pinch, or Settings): CodeMirror measures its lines again.
+watch(() => codeSize.state.scale, () => view?.requestMeasure())
+
+// --- Back from a double-tapped line: the diff comes back where it was ---
+/** Each diff's place (scroll and change in view) when it left for the file view, by path and moment. */
+const placeKey = () => `${props.path}|${props.at?.staged ?? ''}|${props.at?.working ?? ''}`
+let leaving = false
+function savePlace() {
+  if (leaving && view) places.set(placeKey(), { top: view.scrollDOM.scrollTop, current: current.value })
+  leaving = false
+}
+function restorePlace() {
+  const v = view
+  const saved = places.get(placeKey())
+  if (!v || !saved) return
+  places.delete(placeKey())
+  if (saved.current >= 0 && saved.current < count.value) goTo(saved.current, false)
+  v.scrollDOM.scrollTop = saved.top
+  // Once CodeMirror has measured the lines, once more (its estimates may have moved it).
+  v.requestMeasure({ read: () => null, write: (_, vv) => { if (view === vv) vv.scrollDOM.scrollTop = saved.top } })
+}
+
+// --- Double tap a line: the file view opens there, read-only (‹ back returns here) ---
+/**
+ * The working file's line under a tap: a doc line's own number; a removed line opens at the line its
+ * removal sits before. Null for a deleted file (nothing to open) or a tap on no line.
+ */
+function lineAt(target: EventTarget | null): number | null {
+  const v = view
+  const d = props.diff
+  if (!v || !d || d.working === null || d.status === 'deleted') return null
+  const el = target instanceof Element ? target : null
+  const block = el?.closest('.cm-deletedChunk') ?? el?.closest('.cm-line')
+  // Only a line itself: blank space under the text and the gutter are no line (no nearest-position
+  // guess from the coordinates, which would always find one).
+  if (!block || !v.contentDOM.contains(block)) return null
+  let pos: number
+  try { pos = v.posAtDOM(block) } catch { return null }
+  return v.state.doc.lineAt(Math.min(pos, v.state.doc.length)).number
+}
+const taps = new DoubleTap()
+let tapScroll = 0
+function onTapDown(e: PointerEvent) {
+  leaving = false
+  if (taps.down(e.pointerId, e.clientX, e.clientY, e.timeStamp)) tapScroll = view?.scrollDOM.scrollTop ?? 0
+}
+function onTapUp(e: PointerEvent) {
+  // A scroll is not a tap: the view moved under the finger.
+  const scrolled = Math.abs((view?.scrollDOM.scrollTop ?? 0) - tapScroll) > 2
+  if (!taps.up(e.pointerId, e.clientX, e.clientY, e.timeStamp, scrolled)) return
+  const line = lineAt(e.target)
+  if (!line || !view) return
+  leaving = true
+  if (props.then) emit('open', props.path, line, view.state.doc.toString())
+  else emit('open', props.path, line)
+}
+function onTapCancel(e: PointerEvent) { taps.cancel(e.pointerId) }
+
 watch(() => [props.path, !!props.then], () => { destroy(); current.value = -1 })
 watch(() => props.diff, () => { void nextTick(render) })
+// The user, 2026-12-12: a change card's moment that is the same as now opens the live diff instead,
+// with its nod bar (app.vue replaces this layer, so ‹ back still goes where it went).
+watch(() => props.diff, (d) => {
+  if (props.then && d?.then && d.current && d.path === props.path) emit('current')
+}, { immediate: true })
 watch(() => ({ ...code.state }), o => { view?.dispatch({ effects: options.reconfigure(diffOptions(o)) }) })
 // A stale refusal: rebuild from the new copies, so the changes are counted as the server counts them.
 watch(() => omnod.state.diffRebuild, async () => {
@@ -233,7 +312,7 @@ onMounted(() => {
   backBtn.value?.focus({ preventScroll: true })
   void render()
 })
-onBeforeUnmount(destroy)
+onBeforeUnmount(() => { savePlace(); destroy() })
 </script>
 
 <template>
@@ -265,6 +344,9 @@ onBeforeUnmount(destroy)
     <p v-if="!diff" class="status-line wait diff-note">Loading…</p>
     <p v-else-if="diff.note" class="status-line wait diff-note">{{ diff.note }}</p>
     <p v-else-if="diff.binary" class="status-line wait diff-note">Binary or too large to show</p>
-    <div v-show="diff && !diff.binary && !diff.note" ref="host" class="diff-body" />
+    <div
+      v-show="diff && !diff.binary && !diff.note" ref="host" class="diff-body"
+      @pointerdown="onTapDown" @pointerup="onTapUp" @pointercancel="onTapCancel"
+    />
   </section>
 </template>

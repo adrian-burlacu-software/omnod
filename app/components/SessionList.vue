@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SessionEntry } from '~/composables/useOmnod'
 import { relTime } from '~/utils/relTime'
+import { usePinch } from '~/composables/usePinch'
 
 const props = defineProps<{
   sessions: readonly SessionEntry[]
@@ -25,10 +26,13 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 
 const rows = computed(() => props.inline ? props.sessions.filter(e => e.id !== props.current) : props.sessions)
 const disabled = computed(() => !props.connected || props.locked)
+// Pinch the list's text to size it (lists share the size). The inline form lives in the chat, which zooms it.
+const root = ref<HTMLElement | null>(null)
+usePinch(() => (props.inline ? null : root.value), 'lists', { anchor: 'li, p' })
 </script>
 
 <template>
-  <section :class="inline ? 'sessions-inline' : 'picker'" :aria-labelledby="inline ? 'sessions-inline-title' : 'sessions-title'">
+  <section ref="root" :class="inline ? 'sessions-inline' : 'picker list-zoom'" :aria-labelledby="inline ? 'sessions-inline-title' : 'sessions-title'">
     <h1 v-if="!inline" id="sessions-title">Sessions</h1>
     <h2 v-else id="sessions-inline-title" class="sessions-sub">Earlier sessions</h2>
     <p v-if="!inline && project" class="root">{{ project }}</p>

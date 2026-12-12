@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useChatScale } from '~/composables/useChatScale'
+import { useTextScale } from '~/composables/useTextScale'
 import { useCodeView } from '~/composables/useCodeView'
-import { CHAT_SCALE_MAX, CHAT_SCALE_MIN, scalePercent } from '~/utils/chatScale'
+import { SCALE_MAX, SCALE_MIN, scalePercent } from '~/utils/textScale'
 
 const awake = useKeepAwake()
 const full = useFullscreen()
 const app = useInstall()
-const zoom = useChatScale()
+// One row per text size (the user, 2026-12-12); Settings itself never zooms.
+const sizes = [
+  { id: 'chat', label: 'Chat text size', what: 'chat text', hint: 'Or pinch the chat with two fingers.', zoom: useTextScale('chat') },
+  { id: 'code', label: 'Code text size', what: 'code text', hint: 'The file view and the diff. Or pinch the code.', zoom: useTextScale('code') },
+  { id: 'lists', label: 'Lists text size', what: 'list text', hint: 'Files, Search, Changes, Sessions and Projects. Or pinch a list.', zoom: useTextScale('lists') },
+] as const
 const code = useCodeView()
 const showHow = ref(false)
 
@@ -44,17 +49,17 @@ async function addToHome() {
 <template>
   <section class="picker settings" aria-labelledby="settings-title">
     <h1 id="settings-title">Settings</h1>
-    <div class="setting" role="group" aria-labelledby="chat-size-label">
+    <div v-for="z in sizes" :key="z.id" class="setting" role="group" :aria-labelledby="`${z.id}-size-label`">
       <span>
-        <span id="chat-size-label">Chat text size</span>
+        <span :id="`${z.id}-size-label`">{{ z.label }}</span>
         <span class="desc">
-          <output aria-live="polite">{{ scalePercent(zoom.state.scale) }}</output>. Or pinch the chat with two fingers.
+          <output aria-live="polite">{{ scalePercent(z.zoom.state.scale) }}</output>. {{ z.hint }}
         </span>
       </span>
       <span class="size-btns">
-        <button class="btn" aria-label="Smaller chat text" :disabled="zoom.state.scale <= CHAT_SCALE_MIN" @click="zoom.smaller()">A−</button>
-        <button class="btn" aria-label="Larger chat text" :disabled="zoom.state.scale >= CHAT_SCALE_MAX" @click="zoom.bigger()">A+</button>
-        <button class="btn" aria-label="Reset chat text size" :disabled="zoom.state.scale === 1" @click="zoom.reset()">Reset</button>
+        <button class="btn" :aria-label="`Smaller ${z.what}`" :disabled="z.zoom.state.scale <= SCALE_MIN" @click="z.zoom.smaller()">A−</button>
+        <button class="btn" :aria-label="`Larger ${z.what}`" :disabled="z.zoom.state.scale >= SCALE_MAX" @click="z.zoom.bigger()">A+</button>
+        <button class="btn" :aria-label="`Reset ${z.what} size`" :disabled="z.zoom.state.scale === 1" @click="z.zoom.reset()">Reset</button>
       </span>
     </div>
     <label class="setting">

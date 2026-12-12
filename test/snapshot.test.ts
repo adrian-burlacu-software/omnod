@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ChangeWatcher, type StableFile, GONE_VERSION, MAX_DIFF_BYTES, readThenDiff, snapshotChange, snapshotChanges } from '../server/utils/changes'
+import { ChangeWatcher, type StableFile, GONE_VERSION, MAX_DIFF_BYTES, readThenDiff, sameAsNow, snapshotChange, snapshotChanges } from '../server/utils/changes'
 import { vetSnapshot } from '../server/utils/git'
 import { ClaudeSession, restoreItems, type Item, type Wire } from '../server/utils/session'
 
@@ -111,10 +111,17 @@ describe.runIf(hasGit)('change at that moment (story 2.4)', () => {
     expect(git(root, 'status', '--porcelain')).toBe(' M a.ts\n')
     expect(objects()).not.toBe(objectsBefore)
     expect(numstat(root, c.at!.staged, c.at!.working)).toBe('3 1')
+    // Nothing changed since the moment: the phone is told to open the live diff instead.
+    expect(await readThenDiff(root, 'a.ts', c.at)).toMatchObject({ then: true, current: true, staged: 'one\ntwo\nthree\n' })
+    const objectsAfter = objects()
+    await readThenDiff(root, 'a.ts', c.at)
+    expect(objects()).toBe(objectsAfter) // the check writes no object
 
     git(root, 'commit', '-qam', 'took it')
     const then = await readThenDiff(root, 'a.ts', c.at)
     expect(then).toEqual({ t: 'diff', path: 'a.ts', status: 'modified', staged: 'one\ntwo\nthree\n', working: 'one\n2\nthree\nfour\nfive\n', then: true, at: c.at })
+    // Committed since: the index moved, so it is "then" (no `current`).
+    expect(then.current).toBeUndefined()
     // No hashes: a then-diff can never be nodded.
     expect(then.stagedHash).toBeUndefined()
 
@@ -134,10 +141,21 @@ describe.runIf(hasGit)('change at that moment (story 2.4)', () => {
     expect(b).toMatchObject({ add: 2, del: 0, added: true })
     expect(b.at).toEqual({ working: expect.stringMatching(/^[0-9a-f]{40}$/) })
     expect(await readThenDiff(root, 'b.ts', b.at)).toMatchObject({ status: 'added', staged: '', working: 'x\ny\n', then: true })
+    // Untracked and unchanged since: the same as now; deleted and still gone: the same as now.
+    expect((await readThenDiff(root, 'b.ts', b.at)).current).toBe(true)
     const a = card(s, 'a.ts')
     expect(a).toMatchObject({ add: 0, del: 3 })
     expect(a.at).toEqual({ staged: git(root, 'rev-parse', ':a.ts').trim() })
     expect(await readThenDiff(root, 'a.ts', a.at)).toMatchObject({ status: 'deleted', staged: 'one\ntwo\nthree\n', working: null })
+    expect((await readThenDiff(root, 'a.ts', a.at)).current).toBe(true)
+    // A root that cannot be resolved reads every file as missing: never "deleted now".
+    expect(await sameAsNow(join(root, 'no-such-dir'), 'a.ts', a.at!)).toBe(false)
+    // The new file edited since, the deleted one back: both "then" again.
+    writeFileSync(join(root, 'b.ts'), 'x\ny\nz\n')
+    writeFileSync(join(root, 'a.ts'), 'one\n')
+    expect((await readThenDiff(root, 'b.ts', b.at)).current).toBeUndefined()
+    expect((await readThenDiff(root, 'a.ts', a.at)).current).toBeUndefined()
+    rmSync(join(root, 'a.ts'))
     // Nothing was added to the index by the snapshots: b.ts is still untracked.
     expect(git(root, 'status', '--porcelain')).toBe(' D a.ts\n?? b.ts\n')
   })

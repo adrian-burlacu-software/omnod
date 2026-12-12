@@ -160,6 +160,8 @@ export interface Diff {
   workingHash?: string
   /** a change card's moment (story 2.4): read-only history, no nods */
   then?: boolean
+  /** with `then`: that moment is the same as now, so the live diff (with its nod bar) takes its place */
+  current?: boolean
 }
 
 /** One change as the diff view has it (a `@codemirror/merge` chunk's ranges). */
@@ -494,6 +496,7 @@ function onMessage(raw: string) {
           ...(typeof m.note === 'string' ? { note: m.note } : {}),
           ...(!m.then && typeof m.stagedHash === 'string' && typeof m.workingHash === 'string' ? { stagedHash: m.stagedHash, workingHash: m.workingHash } : {}),
           ...(m.then ? { then: true } : {}),
+          ...(m.then && m.current === true ? { current: true } : {}),
         }
       }
       break

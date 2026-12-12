@@ -15,6 +15,7 @@ import { isDirty, type Draft, type OpenFile } from '~/composables/useOmnod'
 import { useCodeView } from '~/composables/useCodeView'
 import { codeLanguage, codeView, codeViewOptions, editHistory, editMode, markedLine, markLine, normText, readOnlyMode, textEdits } from '~/utils/editor'
 import SaveConflict from '~/components/SaveConflict.vue'
+import { usePinch } from '~/composables/usePinch'
 
 const props = defineProps<{ path: string, file: OpenFile | null, files: readonly string[], line?: number, draft?: Draft | null, dirty?: readonly string[] }>()
 const emit = defineEmits<{
@@ -113,6 +114,10 @@ watch(editing, (on) => {
   if (!on) view?.contentDOM.blur()
 })
 watch(() => props.line, () => showLine())
+// Pinch the code to size it (the diff shares the size); the line under the fingers stays put.
+const codeSize = usePinch(host, 'code', { anchor: '.cm-line', scroller: () => view?.scrollDOM ?? null })
+// A new size (a pinch, or Settings): CodeMirror measures its lines again.
+watch(() => codeSize.state.scale, () => view?.requestMeasure())
 watch(() => ({ ...code.state }), o => { view?.dispatch({ effects: options.reconfigure(codeViewOptions(o)) }) })
 onMounted(() => {
   backBtn.value?.focus({ preventScroll: true })
