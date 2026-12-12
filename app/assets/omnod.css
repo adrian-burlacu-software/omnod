@@ -302,6 +302,8 @@ button:disabled { cursor: default; opacity: 0.55; }
 
 /* Project picker */
 .picker { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s3); }
+/* A picker taller than the screen scrolls; its rows never squeeze (they overflowed their boxes in Settings). */
+.picker > * { flex-shrink: 0; }
 .picker h1 { font-size: 1.125rem; margin: 0; color: var(--ink-strong); }
 .status-line { font: 0.875rem/1.4 var(--font-mono); }
 .status-line.ok { color: var(--status-add); }

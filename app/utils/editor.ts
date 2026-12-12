@@ -1,9 +1,10 @@
 // The read-only CodeMirror setup shared by the diff (story 2.1) and the file view (story 3.1): the
-// theme's syntax colours, a language by file extension, wrapped lines that never scroll sideways,
-// and updates applied as edits so the reader's place stays put.
+// theme's syntax colours, a language by file extension, faintly shaded alternate lines, wrapping and
+// line numbers as the reader set them in Settings (`codeViewOptions`), and updates applied as edits
+// so the reader's place stays put.
 import type { Extension } from '@codemirror/state'
 import { EditorState, StateEffect, StateField } from '@codemirror/state'
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
+import { Decoration, EditorView, lineNumbers, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { diff as diffTexts } from '@codemirror/merge'
 import { tags as t } from '@lezer/highlight'
@@ -47,27 +48,69 @@ const codeHighlight = HighlightStyle.define([
 /** A theme colour at `pct` strength over the surface. */
 export const codeTint = (v: string, pct: number) => `color-mix(in srgb, var(${v}) ${pct}%, transparent)`
 
+/** The shade's rule: never on a diff's changed line or a search's hit line, whose own colours win. */
+export const ZEBRA_RULE = '.cm-line.cm-zebra:not(.cm-changedLine):not(.cm-hit-line)'
+
 const codeTheme = EditorView.theme({
   '&': { color: 'var(--ink-primary)', backgroundColor: 'var(--surface-base)', height: '100%', fontSize: '0.875rem' },
   '&.cm-focused': { outline: 'none' },
-  // Wrapped lines: no sideways scrolling on the phone (E03-REQ-02).
-  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5', overflowX: 'hidden' },
+  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5' },
   '.cm-content': { padding: '0 0 var(--s4)' },
   '.cm-line': { padding: '0 var(--s2)' },
   '.cm-gutters': { backgroundColor: 'var(--surface-sunken)', border: 'none' },
+  '.cm-lineNumbers .cm-gutterElement': { color: 'var(--ink-secondary)', padding: '0 var(--s1) 0 var(--s2)' },
+  // Alternate lines, faintly shaded so a long line can be followed; the diff's added lines and the
+  // hit line keep their own colour.
+  [ZEBRA_RULE]: { backgroundColor: codeTint('--ink-strong', 4) },
   // A text search's hit (story 3.2): the line marked in a neutral tint, with a bar so colour is not the only signal.
   '.cm-line.cm-hit-line': { backgroundColor: codeTint('--ink-strong', 12), boxShadow: 'inset 3px 0 0 var(--ink-secondary)' },
 }, { dark: true })
 
-/** A read-only, wrapped, themed code view; `label` is its accessible name. Add the language with `codeLanguage`. */
+const zebraLine = Decoration.line({ class: 'cm-zebra' })
+function zebraDeco(view: EditorView): DecorationSet {
+  const marks = []
+  let last = -1
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = view.state.doc.lineAt(pos)
+      // A wrapped line is one stripe; every second line of the file is shaded.
+      if (line.number > last && line.number % 2 === 0) marks.push(zebraLine.range(line.from))
+      last = line.number
+      pos = line.to + 1
+    }
+  }
+  return Decoration.set(marks)
+}
+
+/** Every second line, faintly shaded (always on, no setting). */
+export const zebraLines = ViewPlugin.fromClass(class {
+  decorations: DecorationSet
+  constructor(view: EditorView) { this.decorations = zebraDeco(view) }
+  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged) this.decorations = zebraDeco(u.view) }
+}, { decorations: v => v.decorations })
+
+/** The reader's Settings for code (useCodeView): wrapped lines or sideways scrolling, line numbers or none. */
+export interface CodeViewOptions { wrap: boolean, numbers: boolean }
+
+// Wrapped: no sideways scrolling on the phone (E03-REQ-02). Unwrapped: only the code area scrolls sideways.
+const wrapOn = [EditorView.lineWrapping, EditorView.theme({ '.cm-scroller': { overflowX: 'hidden' } })]
+const wrapOff = EditorView.theme({ '.cm-scroller': { overflowX: 'auto' } })
+
+/** The extensions for the reader's options; put them in a Compartment and reconfigure on change, so the place stays. */
+export function codeViewOptions(o: CodeViewOptions): Extension[] {
+  return [o.wrap ? wrapOn : wrapOff, o.numbers ? lineNumbers() : []]
+}
+
+/** A read-only, themed code view with shaded alternate lines; `label` is its accessible name. Add the language
+ * with `codeLanguage` and the reader's options with `codeViewOptions`. */
 export function readOnlyCode(label: string): Extension[] {
   return [
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
-    EditorView.lineWrapping,
     EditorView.contentAttributes.of({ 'aria-label': label }),
     syntaxHighlighting(codeHighlight),
     codeTheme,
+    zebraLines,
   ]
 }
 

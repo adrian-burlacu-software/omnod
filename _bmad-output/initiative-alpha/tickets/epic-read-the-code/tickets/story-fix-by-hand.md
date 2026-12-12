@@ -48,3 +48,7 @@ Verify: Edit a file and save; see it in Changes. Have the agent change it while 
 - design — _bmad-output/initiative-alpha/ux-system-omnod-alpha/DESIGN.md, section Components
 - parent — _bmad-output/initiative-alpha/tickets/epic-read-the-code/epic-read-the-code.md, section Requirements
 - prd — _bmad-output/initiative-alpha/prd-omnod-alpha/prd-omnod-alpha.md, section Epic map (E03)
+
+## Notes
+
+- Decision (the user, 2026-12-12): tell the agent about hand edits only while it is working: once the user's saves have been quiet for about 10 s mid-turn, send the agent a short note naming the edited files; if the agent is idle, the note waits and goes with the user's next message. Never starts a turn by itself.

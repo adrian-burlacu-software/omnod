@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // One file's diff, full width over chat (Q1b): git's staged copy against the working file, in a
-// read-only CodeMirror unified merge view. One column with wrapped lines fits the phone's width;
+// read-only CodeMirror unified merge view. One column fits the phone's width; wrap and line numbers
+// follow Settings (useCodeView) and unchanged lines are shaded in alternation, as in the file view;
 // updates are applied as edits, so the view keeps its scroll position while the file changes.
 // The nod bar (story 2.2) sits on top: next change steps through the view's own chunks, the one in
 // view is outlined, and after a nod the view stays at the next remaining change.
@@ -10,7 +11,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChangeSet, Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { BlockType, EditorView, layer, RectangleMarker } from '@codemirror/view'
 import { getChunks, getOriginalDoc, originalDocChangeEffect, unifiedMergeView, type Chunk } from '@codemirror/merge'
-import { codeLanguage, codeTint as tint, normText as norm, readOnlyCode, textEdits as edit } from '~/utils/editor'
+import { codeLanguage, codeTint as tint, codeViewOptions, normText as norm, readOnlyCode, textEdits as edit } from '~/utils/editor'
+import { useCodeView } from '~/composables/useCodeView'
 import { useOmnod, type ChangedFile, type Diff } from '~/composables/useOmnod'
 import { baseName, changeWords, dirName, nextChange } from '~/utils/changes'
 
@@ -21,6 +23,13 @@ const host = ref<HTMLElement | null>(null)
 const backBtn = ref<HTMLButtonElement | null>(null)
 let view: EditorView | null = null
 const lang = new Compartment()
+// Wrap and line numbers from Settings (line numbers count the working file's lines; removed lines
+// have none): reconfigured in place when flipped, so the place stays.
+const options = new Compartment()
+// Unwrapped, a removed line can be longer than every working line: its band spans the longest one.
+const unwrappedDeleted = EditorView.theme({ '.cm-deletedChunk': { minWidth: '100%', width: 'max-content' } })
+const diffOptions = (o: { wrap: boolean, numbers: boolean }) => [codeViewOptions(o), o.wrap ? [] : unwrappedDeleted]
+const code = useCodeView()
 
 // The diff's own marks; the rest of the look is the shared code view (utils/editor.ts).
 const theme = EditorView.theme({
@@ -30,7 +39,7 @@ const theme = EditorView.theme({
   '&.cm-merge-b .cm-changedLine::before': { content: '"+"', position: 'absolute', left: '0.5em', color: 'var(--status-add)' },
   '&.cm-merge-b .cm-changedText': { background: tint('--status-add', 34) },
   '&.cm-merge-b .cm-deletedChunk': { backgroundColor: tint('--status-remove', 16), paddingLeft: '0' },
-  '&.cm-merge-b .cm-deletedChunk .cm-deletedLine': { padding: '0 var(--s2) 0 1.75em', position: 'relative', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+  '&.cm-merge-b .cm-deletedChunk .cm-deletedLine': { padding: '0 var(--s2) 0 1.75em', position: 'relative' },
   '&.cm-merge-b .cm-deletedChunk .cm-deletedLine::before': { content: '"−"', position: 'absolute', left: '0.5em', color: 'var(--status-remove)' },
   '&.cm-merge-b .cm-deletedChunk .cm-deletedText': { background: tint('--status-remove', 34) },
   '&.cm-merge-b .cm-changedLineGutter': { background: 'var(--status-add)' },
@@ -99,6 +108,7 @@ async function render() {
           ...readOnlyCode(`Diff of ${props.path}`),
           unifiedMergeView({ original, mergeControls: false, gutter: true, syntaxHighlightDeletions: true }),
           lang.of([]),
+          options.of(diffOptions({ ...code.state })),
           currentField,
           outline,
         ],
@@ -208,6 +218,7 @@ async function nodChange(verdict: 'accept' | 'reject') {
 
 watch(() => [props.path, !!props.then], () => { destroy(); current.value = -1 })
 watch(() => props.diff, () => { void nextTick(render) })
+watch(() => ({ ...code.state }), o => { view?.dispatch({ effects: options.reconfigure(diffOptions(o)) }) })
 // A stale refusal: rebuild from the new copies, so the changes are counted as the server counts them.
 watch(() => omnod.state.diffRebuild, async () => {
   const keep = current.value

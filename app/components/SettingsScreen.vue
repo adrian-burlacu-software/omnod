@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useChatScale } from '~/composables/useChatScale'
+import { useCodeView } from '~/composables/useCodeView'
 import { CHAT_SCALE_MAX, CHAT_SCALE_MIN, scalePercent } from '~/utils/chatScale'
 
 const awake = useKeepAwake()
 const full = useFullscreen()
 const app = useInstall()
 const zoom = useChatScale()
+const code = useCodeView()
 const showHow = ref(false)
 
 // What this browser reports about installing, so a missing offer can be explained.
@@ -89,6 +91,35 @@ async function addToHome() {
         @change="awake.set(($event.target as HTMLInputElement).checked)"
       >
     </label>
+    <div class="setting-group" role="group" aria-labelledby="code-group-label">
+      <h2 id="code-group-label" class="group-label">Code</h2>
+      <label class="setting">
+        <span>
+          Wrap lines
+          <span class="desc">In the file view and the diff. Off: long lines scroll sideways.</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          :checked="code.state.wrap"
+          :aria-checked="code.state.wrap ? 'true' : 'false'"
+          @change="code.setWrap(($event.target as HTMLInputElement).checked)"
+        >
+      </label>
+      <label class="setting">
+        <span>
+          Line numbers
+          <span class="desc">In the file view and the diff.</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          :checked="code.state.numbers"
+          :aria-checked="code.state.numbers ? 'true' : 'false'"
+          @change="code.setNumbers(($event.target as HTMLInputElement).checked)"
+        >
+      </label>
+    </div>
     <div class="setting">
       <span>
         Home screen
@@ -116,6 +147,8 @@ async function addToHome() {
   border: 1px solid var(--border-frame); border-radius: var(--r-md);
   background: var(--surface-raised); color: var(--ink-strong);
 }
+.setting-group { display: flex; flex-direction: column; gap: var(--s3); }
+.group-label { margin: var(--s2) 0 0; color: var(--ink-secondary); font: 0.8125rem/1.3 var(--font-mono); font-weight: normal; }
 .desc { display: block; color: var(--ink-secondary); font-size: 0.875rem; }
 .checks { color: var(--ink-secondary); font: 0.8125rem/1.5 var(--font-mono); }
 .checks summary { min-height: var(--touch); display: flex; align-items: center; color: var(--ink-primary); }

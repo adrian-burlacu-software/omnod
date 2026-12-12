@@ -62,15 +62,16 @@ function onKey(e: KeyboardEvent) {
         <span>Files</span><span aria-hidden="true">☷</span>
       </button>
     </li>
-    <li role="none">
-      <button role="menuitem" :aria-current="props.view === 'search' ? 'true' : undefined" @click="go('search')">
-        <span>Search</span><span aria-hidden="true">⌕</span>
-      </button>
-    </li>
     <li v-for="f in props.files ?? []" :key="f" role="none">
       <button role="menuitem" class="menu-file" :aria-label="`Open file ${f}`" :aria-current="props.file === f ? 'true' : undefined" @click="openFile(f)">
         <span class="cfile"><span class="cname">{{ baseName(f) }}</span><span v-if="dirName(f)" class="cdir">{{ dirName(f) }}</span></span>
         <span aria-hidden="true">›</span>
+      </button>
+    </li>
+    <!-- Open files sit right under Files, which they belong to; Search follows them. -->
+    <li role="none">
+      <button role="menuitem" :aria-current="props.view === 'search' ? 'true' : undefined" @click="go('search')">
+        <span>Search</span><span aria-hidden="true">⌕</span>
       </button>
     </li>
     <li role="none">
