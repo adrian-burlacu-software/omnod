@@ -5,6 +5,9 @@ import { createInterface } from 'node:readline'
 import { basename } from 'node:path'
 import { pathInside, vetSnapshot, type ChangeSnapshot } from './git'
 import { capToolText, normalize, parseLine, type AgentCommand, type AgentModel, type Question, type UiEvent } from './normalize'
+import type { SessionInfo, StepTool, Item, Card, Wire } from '../../shared/wire'
+
+export type { SessionInfo, StepTool, Item, Card, Wire }
 
 /** The spike's arguments plus the starting mode (E01-REQ-11); no model, settings or tool overrides. */
 export const CLAUDE_ARGS = [
@@ -50,67 +53,8 @@ export function handEditNote(paths: string[], working: boolean): string {
 /** A prompt attachment: a project file already read and checked (see attach.ts). */
 export interface Attachment { path: string, text: string }
 
-/** What the agent pop-over shows. */
 /** A changed file's counts, as the Changes list has them. */
 export interface ChangeCounts { add: number, del: number, binary?: boolean, added?: boolean }
-
-export interface SessionInfo {
-  /** The mode the CLI reports (may be one Omnod does not offer). */
-  mode: string
-  /** The model value picked in Omnod, or null while the CLI runs the one it started with. */
-  model: string | null
-  /** The model id the CLI reports it is using. */
-  activeModel: string | null
-  allowAll: boolean
-  /** a resumed session the agent has not answered yet: prompts wait */
-  starting: boolean
-  commands: AgentCommand[]
-  models: AgentModel[]
-}
-
-/**
- * A tool step's whole call: its input as readable text and, once its result came, the output
- * (capped, `cut` when it was). `running` while the result is awaited; never saved.
- */
-export interface StepTool { name: string, input: string, output?: string, error?: true, cut?: true, running?: true }
-
-export type Item =
-  | { k: 'user', id: number, text: string, files?: string[] }
-  | { k: 'agent', id: number, text: string }
-  | { k: 'step', id: number, text: string, tool?: StepTool }
-  | { k: 'note', id: number, text: string, tone?: 'error' }
-  | { k: 'stopped', id: number }
-  | { k: 'error', id: number, title: string, detail: string }
-  | { k: 'ended', id: number }
-  /**
-   * A change card: one per changed file per turn (between turns, one per burst of edits). `live` while the turn that made it runs (the
-   * phone shows the Changes list's counts); at that turn's end `add`/`del` are frozen into it and it
-   * never changes again (the user, 2026-12-11). `at`: the git objects of that moment (story 2.4),
-   * so tapping the card shows the diff its counts describe; absent on older cards and outside git.
-   */
-  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: true, added?: true, live?: true, at?: ChangeSnapshot }
-
-export type Card =
-  /** `plan` is set for ExitPlanMode: Claude has a plan and wants to start (always a card). */
-  | { id: string, kind: 'permission', tool: string, summary: string, plan?: string }
-  | { id: string, kind: 'question', questions: Question[] }
-
-/** Messages the session emits on 'wire'; the WebSocket relays them unchanged. */
-export type Wire =
-  | { t: 'item', item: Item }
-  | { t: 'delta', id: number, text: string }
-  | { t: 'patch', id: number, text: string }
-  /** A tool step's result arrived (`output` set), or never will (no `output`: it stops running). */
-  | { t: 'step_out', id: number, output?: string, error?: true, cut?: true }
-  | { t: 'card', card: Card }
-  | { t: 'card_done', id: string }
-  | { t: 'busy', busy: boolean }
-  | { t: 'signed_out' }
-  | { t: 'ended', ended: boolean }
-  | { t: 'info', info: SessionInfo }
-  | { t: 'note', text: string }
-  /** A live change card's counts, frozen at its turn's end, with that moment's objects (story 2.4). */
-  | { t: 'freeze', id: number, add: number, del: number, binary?: true, added?: true, at?: ChangeSnapshot }
 
 /**
  * How an AskUserQuestion answer goes back. 'allow' sends the answers in updatedInput (checked live

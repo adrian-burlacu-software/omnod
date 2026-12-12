@@ -21,6 +21,5 @@ export default defineNitroPlugin((nitroApp) => {
   nitroApp.hooks.hook('close', () => {
     for (const w of watchers) w.close()
     if (timer) clearTimeout(timer)
-    stopAll()
   })
 })

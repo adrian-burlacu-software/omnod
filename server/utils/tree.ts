@@ -8,33 +8,9 @@ import { changeWatcher, nameOrder, readWorking } from './changes'
 import { OUTSIDE, pathInside } from './git'
 import { editableText, eolOf, hashText, MIXED_EOL, mixedEol, type Eol } from './save'
 import { hub, type HubPeer } from './hub'
+import type { EntryKind, TreeEntry, LsMessage, ReadMessage } from '../../shared/wire'
 
-export type EntryKind = 'dir' | 'file' | 'link-out'
-export interface TreeEntry { name: string, kind: EntryKind }
-
-/** One folder's listing for the Files sheet; `error` in words when it cannot be listed. */
-export interface LsMessage { t: 'ls', dir: string, project: string, entries?: TreeEntry[], error?: string }
-
-/** One file for the file view: its text, or why there is none. */
-export interface ReadMessage {
-  t: 'read'
-  path: string
-  /** null with `binary`, `deleted` or `note` */
-  text: string | null
-  /** over MAX_DIFF_BYTES or with a NUL byte, as the diffs */
-  binary?: true
-  deleted?: true
-  /** not shown, and why ("Outside the project") */
-  note?: string
-  /**
-   * Story 3.3: the hash of the bytes read, the base a save is checked against (INV-4), and the
-   * file's line ending. Only on text Omnod can write back byte for byte: without it, read-only.
-   */
-  hash?: string
-  eol?: Eol
-  /** shown, but not editable, and why ("Mixed line endings: read-only here") */
-  readonly?: string
-}
+export type { EntryKind, TreeEntry, LsMessage, ReadMessage }
 
 export const CANT_LIST = "Can't read this folder"
 

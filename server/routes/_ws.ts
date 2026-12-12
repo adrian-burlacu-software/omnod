@@ -21,8 +21,8 @@ export default defineWebSocketHandler({
     }
     hub.add(peer)
     changeWatcher.sync()
-    await refreshAgent()
-    hub.send(peer, helloMessage())
+    await sessionManager.refreshAgent()
+    hub.send(peer, sessionManager.helloMessage())
   },
 
   message(peer, message) {
@@ -59,23 +59,23 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
   const fail = (text: string) => hub.send(peer, { t: 'error', message: text })
   // A refused prompt is tagged so the phone can put the text and chips back.
   const refuse = (text: string) => hub.send(peer, { t: 'error', message: text, refused: 'prompt' })
-  const s = currentSession()
+  const s = sessionManager.currentSession()
 
   switch (m.t) {
     case 'open': {
-      const err = await openProject(m.path)
+      const err = await sessionManager.openProject(m.path)
       if (err) fail(err)
       break
     }
     case 'create_project': {
       // E02-REQ-11: a new folder in the projects root with git set up, then opened. A refusal is
       // tagged so the phone shows it under the name field.
-      const err = await createAndOpenProject(m.name)
+      const err = await sessionManager.createAndOpenProject(m.name)
       if (err) hub.send(peer, { t: 'error', message: err, refused: 'create' })
       break
     }
     case 'prompt': {
-      const state = agentState()
+      const state = sessionManager.agentState()
       if (state === 'not-found') return refuse('Claude Code was not found.')
       if (state === 'signed-out') return refuse('Sign in with Claude Code itself.')
       if (!s) return refuse('Pick a project first.')
@@ -88,7 +88,7 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       const att = await readAttachments(s.cwd, m.attachments)
       if (!att.ok) return refuse(att.error)
       // The project may have switched, or the session ended, while the files were read.
-      if (currentSession() !== s) return refuse('The project changed before the message was sent.')
+      if (sessionManager.currentSession() !== s) return refuse('The project changed before the message was sent.')
       if (!s.alive) return refuse('The session has ended. Tap Start again.')
       if (s.starting) return refuse('The session is still starting. Send again in a moment.')
       if (!s.prompt(m.text, att.files)) refuse('The message could not be sent.')
@@ -117,17 +117,17 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
         s.answerQuestion(m.id, m.answers)
       break
     case 'restart': {
-      const err = restartSession()
+      const err = sessionManager.restartSession()
       if (err) fail(err)
       break
     }
     case 'resume': {
-      const err = resumeSession(m.id)
+      const err = sessionManager.resumeSession(m.id)
       if (err) fail(err)
       break
     }
     case 'new_session': {
-      const err = newSession()
+      const err = sessionManager.newSession()
       if (err) fail(err)
       break
     }
@@ -137,7 +137,7 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
         // diff this phone had open stops, so its updates never land on the then-diff.
         changeWatcher.unsubscribe(peer.id)
         if (typeof m.path !== 'string' || m.path.length > 4096) return fail('That file is outside the project.')
-        hub.send(peer, await readThenDiff(currentProjectPath(), m.path, m.at))
+        hub.send(peer, await readThenDiff(sessionManager.currentProjectPath(), m.path, m.at))
         break
       }
       // E02-REQ-03: this phone gets the file's staged and working copies now and on every change.
@@ -148,7 +148,7 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       break
     case 'ls':
       // E03-REQ-01: one folder of the open project, read when the phone opens it.
-      hub.send(peer, await lsMessage(currentProjectPath(), m.dir))
+      hub.send(peer, await lsMessage(sessionManager.currentProjectPath(), m.dir))
       break
     case 'read':
       // E03-REQ-02: this phone gets the file now and again whenever it changes. Read-only.
@@ -160,7 +160,7 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
       stopSearch(peer.id)
       const ac = new AbortController()
       searches.set(peer.id, ac)
-      searchMessage(currentProjectPath(), m, ac.signal)
+      searchMessage(sessionManager.currentProjectPath(), m, ac.signal)
         .then((r) => { if (!ac.signal.aborted) hub.send(peer, r) })
         .catch(() => { if (!ac.signal.aborted) hub.send(peer, { t: 'search', rid: typeof m.rid === 'number' ? m.rid : undefined, q: typeof m.q === 'string' ? m.q : '', regex: m.regex === true, matchCase: m.matchCase === true, hits: [], capped: false, stopped: false, failed: true }) })
         .finally(() => { if (searches.get(peer.id) === ac) searches.delete(peer.id) })
@@ -185,7 +185,7 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
     case 'save': {
       // Story 3.3 (E03-REQ-06..08): a hand edit, checked against the text it started from (INV-4).
       // Always a reply, even when the save fails: the phone's Save waits for it.
-      const root = currentProjectPath()
+      const root = sessionManager.currentProjectPath()
       let r: Awaited<ReturnType<typeof saveMessage>>
       try {
         r = await saveMessage(root, m)
@@ -193,12 +193,12 @@ async function handle(peer: Parameters<typeof hub.send>[0], raw: string) {
         r = { ok: false, message: 'The file could not be saved.' }
       }
       // The agent hears about it while it works, or with the next message (the user, 2026-12-12).
-      if (r.ok && r.changed !== false && typeof m.path === 'string' && currentProjectPath() === root) currentSession()?.noteHandEdit(m.path)
+      if (r.ok && r.changed !== false && typeof m.path === 'string' && sessionManager.currentProjectPath() === root) sessionManager.currentSession()?.noteHandEdit(m.path)
       hub.send(peer, { t: 'save', rid: typeof m.rid === 'number' ? m.rid : undefined, path: typeof m.path === 'string' ? m.path : '', ...r })
       break
     }
     case 'recheck':
-      refreshAgent(true).then(() => hub.send(peer, helloMessage()))
+      sessionManager.refreshAgent(true).then(() => hub.send(peer, sessionManager.helloMessage()))
       break
   }
 }

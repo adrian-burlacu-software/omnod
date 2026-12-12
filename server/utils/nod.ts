@@ -14,6 +14,9 @@ import { Chunk } from '@codemirror/merge'
 import { gitWrite, indexEntry, pathInside } from './git'
 import { changeWatcher, sha1, hashEntry, hashFileBytes, hashWorking, readStaged, readWorking } from './changes'
 import { atomicWrite, serialWrite } from './save'
+import type { ChunkRange, NodResult } from '../../shared/wire'
+
+export type { ChunkRange, NodResult }
 
 export const STALE_TEXT = 'The file changed. Here is the new diff.'
 /** How long a reject's undo copy is kept: the phone shows Undo for about 8 s. */
@@ -22,7 +25,6 @@ export const UNDO_MS = 12_000
 export const MAX_UNDO_BYTES = 32 * 1024 * 1024
 
 export type Verdict = 'accept' | 'reject'
-export interface ChunkRange { fromA: number, toA: number, fromB: number, toB: number }
 export interface NodRequest {
   path: string
   scope: 'file' | 'change'
@@ -34,15 +36,6 @@ export interface NodRequest {
   stagedHash: string
   workingHash: string
 }
-export interface NodResult {
-  ok: boolean
-  message?: string
-  /** refused because the file changed since the phone's diff */
-  stale?: true
-  /** a reject's undo: valid for UNDO_MS */
-  undo?: { token: string, what: string }
-}
-
 const MAX_PATH = 4096
 const isRange = (c: any): c is ChunkRange => !!c && typeof c === 'object' && ['fromA', 'toA', 'fromB', 'toB'].every(k => Number.isInteger(c[k]) && c[k] >= 0)
 

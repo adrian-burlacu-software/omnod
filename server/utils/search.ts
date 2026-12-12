@@ -5,6 +5,9 @@
 // `--no-index`. No shell: plain `child_process`. Bounded by hits, bytes and time.
 import { spawn } from 'node:child_process'
 import { gitPrefix, pathInside } from './git'
+import type { SearchHit, SearchResult } from '../../shared/wire'
+
+export type { SearchHit, SearchResult }
 
 /** At most this many matching lines; one more is read to know the list is capped. */
 export const MAX_HITS = 300
@@ -19,14 +22,6 @@ const LONG_LINE = 1024 * 1024
 const LONG_KEEP = 64 * 1024
 /** Longer text is not searched. */
 export const MAX_QUERY = 1000
-
-export interface SearchHit { path: string, line: number, text: string }
-/**
- * `capped`: more lines matched than are listed. `stopped`: the search ran out of time or bytes.
- * `invalid`: Pattern was on and git refused the expression ("Not a valid pattern"). `failed`: git
- * stopped with an error and found nothing ("Search failed").
- */
-export interface SearchResult { hits: SearchHit[], capped: boolean, stopped: boolean, invalid?: true, failed?: true }
 
 /** git's words for a pattern it cannot read (`fatal: -e option, '(': Unmatched ( or \\(`). */
 const BAD_PATTERN = /(?:-e option|command line), '|unmatched|invalid|trailing backslash|regular expression/i

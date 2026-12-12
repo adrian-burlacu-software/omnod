@@ -17,5 +17,5 @@ export default defineEventHandler(() => {
       .map(d => ({ name: d.name, path: join(root, d.name) }))
       .sort((a, b) => a.name.localeCompare(b.name))
   } catch { /* unreadable root: empty list */ }
-  return { root, projects, current: helloMessage().project?.path ?? null }
+  return { root, projects, current: sessionManager.helloMessage().project?.path ?? null }
 })

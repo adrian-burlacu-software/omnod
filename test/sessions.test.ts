@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { probeAgent } from '../server/utils/claude'
-import { currentSession, openProject, stopAll } from '../server/utils/sessions'
+import { sessionManager } from '../server/utils/sessions'
 
 const saved = { PATH: process.env.PATH, OMNOD_CLAUDE: process.env.OMNOD_CLAUDE }
-afterEach(() => {
+afterEach(async () => {
   process.env.PATH = saved.PATH
   if (saved.OMNOD_CLAUDE === undefined) delete process.env.OMNOD_CLAUDE
   else process.env.OMNOD_CLAUDE = saved.OMNOD_CLAUDE
-  stopAll()
+  await sessionManager.stopAll()
 })
 
 describe('agent discovery', () => {
@@ -24,10 +24,10 @@ describe('agent discovery', () => {
 
 describe('openProject', () => {
   it('refuses a folder that does not exist', async () => {
-    expect(await openProject('/nope/does/not/exist')).toBe('That folder does not exist.')
+    expect(await sessionManager.openProject('/nope/does/not/exist')).toBe('That folder does not exist.')
   })
   it('refuses an empty path', async () => {
-    expect(await openProject('  ')).toBe('Pick a folder.')
+    expect(await sessionManager.openProject('  ')).toBe('Pick a folder.')
   })
 })
 
@@ -37,16 +37,16 @@ describe('switching projects (INV-1)', () => {
     const root = mkdtempSync(join(tmpdir(), 'omnod-switch-'))
     const a = join(root, 'alpha'), b = join(root, 'beta')
     mkdirSync(a); mkdirSync(b)
-    expect(await openProject(a)).toBeNull()
-    const s = currentSession()!
+    expect(await sessionManager.openProject(a)).toBeNull()
+    const s = sessionManager.currentSession()!
     s.prompt('write hello.txt')
     const end = Date.now() + 8000
     while (s.cards.length === 0) {
       if (Date.now() > end) throw new Error('no card')
       await new Promise(r => setTimeout(r, 10))
     }
-    expect(await openProject(b)).toBe('Claude is still working in alpha. Answer it or wait, then switch.')
-    expect(currentSession()).toBe(s)
+    expect(await sessionManager.openProject(b)).toBe('Claude is still working in alpha. Answer it or wait, then switch.')
+    expect(sessionManager.currentSession()).toBe(s)
     expect(s.cards).toHaveLength(1)
   })
 })

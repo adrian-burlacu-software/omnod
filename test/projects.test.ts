@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createProject, ensureGit, NAME_RULE, projectsRoot } from '../server/utils/projects'
-import { createAndOpenProject, currentSession, openProject, stopAll } from '../server/utils/sessions'
+import { sessionManager } from '../server/utils/sessions'
 import { changeWatcher } from '../server/utils/changes'
 import { hub } from '../server/utils/hub'
 
@@ -44,9 +44,9 @@ beforeEach(() => {
   got.length = 0
   hub.add({ id: 'test-peer', send: (d: string) => { got.push(JSON.parse(d)) } })
 })
-afterEach(() => {
+afterEach(async () => {
   hub.remove('test-peer')
-  stopAll()
+  await sessionManager.stopAll()
   for (const [k, v] of [['HOME', saved.home], ['OMNOD_CLAUDE', saved.bin], ['OMNOD_PROJECTS', saved.root]] as const) {
     if (v === undefined) delete process.env[k]
     else process.env[k] = v
@@ -63,10 +63,10 @@ describe('createProject (E02-REQ-11)', () => {
     expect(git(dir, 'remote').stdout).toBe('')
     expect(git(dir, 'rev-parse', '--verify', '-q', 'HEAD').status).not.toBe(0) // no commit
 
-    expect(await openProject(dir)).toBeNull()
+    expect(await sessionManager.openProject(dir)).toBeNull()
     expect(got.find(m => m.t === 'hello')?.project).toEqual({ name: 'demo', path: dir })
     expect(got.some(m => m.t === 'notice')).toBe(false) // git was already there
-    expect(currentSession()?.alive).toBe(true)
+    expect(sessionManager.currentSession()?.alive).toBe(true)
     await changeWatcher.refresh([])
     expect(changeWatcher.snapshot()).toEqual({ repo: true, files: [] })
   })
@@ -83,13 +83,13 @@ describe('createProject (E02-REQ-11)', () => {
 
   it('refuses to create while Claude waits on a card, and creates nothing', async () => {
     mkdirSync(join(root, 'busy'))
-    expect(await openProject(join(root, 'busy'))).toBeNull()
-    const s = currentSession()!
+    expect(await sessionManager.openProject(join(root, 'busy'))).toBeNull()
+    const s = sessionManager.currentSession()!
     s.prompt('write hello.txt')
     await until(() => s.cards.length > 0)
-    expect(await createAndOpenProject('demo')).toBe('Claude is still working in busy. Answer it or wait, then switch.')
+    expect(await sessionManager.createAndOpenProject('demo')).toBe('Claude is still working in busy. Answer it or wait, then switch.')
     expect(existsSync(join(root, 'demo'))).toBe(false)
-    expect(currentSession()).toBe(s)
+    expect(sessionManager.currentSession()).toBe(s)
   })
 
   it('refuses a name that exists and changes nothing', async () => {
@@ -106,7 +106,7 @@ describe('ensureGit on open (E02-REQ-12)', () => {
     mkdirSync(join(dir, 'src'), { recursive: true })
     writeFileSync(join(dir, 'a.txt'), 'a\n')
     writeFileSync(join(dir, 'src', 'b.ts'), 'b\n')
-    expect(await openProject(dir)).toBeNull()
+    expect(await sessionManager.openProject(dir)).toBeNull()
     expect(readdirSync(dir).sort()).toEqual(['.git', 'a.txt', 'src'])
     expect(git(dir, 'remote').stdout).toBe('')
     expect(git(dir, 'rev-parse', '--verify', '-q', 'HEAD').status).not.toBe(0)
@@ -160,7 +160,7 @@ describe('ensureGit on open (E02-REQ-12)', () => {
     git(repo, 'init', '-q')
     writeFileSync(join(repo, 'sub', 'x.txt'), 'x')
     expect(await ensureGit(join(repo, 'sub'), root)).toBeNull()
-    expect(await openProject(join(repo, 'sub'))).toBeNull()
+    expect(await sessionManager.openProject(join(repo, 'sub'))).toBeNull()
     expect(existsSync(join(repo, 'sub', '.git'))).toBe(false)
     expect(git(repo, 'ls-files').stdout).toBe('') // nothing staged in the outer repo
     expect(got.some(m => m.t === 'notice')).toBe(false)
@@ -171,12 +171,12 @@ describe('ensureGit on open (E02-REQ-12)', () => {
     writeFileSync(join(home, 'f.txt'), 'x')
     process.env.HOME = home
     expect(await ensureGit(home, root)).toBeNull()
-    expect(await openProject(home)).toBeNull()
+    expect(await sessionManager.openProject(home)).toBeNull()
     expect(existsSync(join(home, '.git'))).toBe(false)
 
     writeFileSync(join(root, 'f.txt'), 'x')
     expect(await ensureGit(root, root)).toBeNull()
-    expect(await openProject(root)).toBeNull()
+    expect(await sessionManager.openProject(root)).toBeNull()
     expect(existsSync(join(root, '.git'))).toBe(false)
 
     process.env.OMNOD_PROJECTS = home // the root is ~

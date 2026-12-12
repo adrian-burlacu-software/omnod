@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { normalize } from '../server/utils/normalize'
 import { ClaudeSession, CLAUDE_ARGS, claudeArgs, type Wire } from '../server/utils/session'
-import { currentSession, GONE_TEXT, newSession, openProject, restartSession, resumeSession, sessionList, stopAll } from '../server/utils/sessions'
+import { GONE_TEXT, sessionManager } from '../server/utils/sessions'
 import { hub } from '../server/utils/hub'
 import { loadAgentSettings, loadSessions, loadTranscript, recordSession, saveAgentSettings } from '../server/utils/store'
 
@@ -31,9 +31,9 @@ beforeEach(() => {
   process.env.OMNOD_STATE_DIR = mkdtempSync(join(tmpdir(), 'omnod-state-'))
   process.env.OMNOD_CLAUDE = FAKE
 })
-afterEach(() => {
+afterEach(async () => {
   for (const s of live.splice(0)) s.stop()
-  stopAll()
+  await sessionManager.stopAll()
   process.env.OMNOD_STATE_DIR = saved.dir
   if (saved.bin === undefined) delete process.env.OMNOD_CLAUDE
   else process.env.OMNOD_CLAUDE = saved.bin
@@ -106,18 +106,18 @@ describe('ClaudeSession resume', () => {
 describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   it('records a session, auto-resumes it with its saved chat after a restart', async () => {
     const p = project()
-    expect(await openProject(p)).toBeNull()
-    const s = currentSession()!
+    expect(await sessionManager.openProject(p)).toBeNull()
+    const s = sessionManager.currentSession()!
     s.prompt('banana\nsecond line')
-    await until(() => !s.busy && sessionList().length === 1)
-    const [e] = sessionList()
+    await until(() => !s.busy && sessionManager.sessionList().length === 1)
+    const [e] = sessionManager.sessionList()
     expect(e!.label).toBe('banana')
     expect(e!.id).toBe(s.sessionId)
     await until(() => loadTranscript(e!.id).some(i => i.k === 'agent'))
 
-    stopAll() // "restart": nothing in memory
-    expect(await openProject(p)).toBeNull()
-    const r = currentSession()!
+    await sessionManager.stopAll() // "restart": nothing in memory
+    expect(await sessionManager.openProject(p)).toBeNull()
+    const r = sessionManager.currentSession()!
     expect(r.resumeId).toBe(e!.id)
     expect(r.items.map(i => i.k)).toEqual(['user', 'agent'])
     expect((r.items[0] as any).text).toBe('banana\nsecond line')
@@ -132,59 +132,59 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   it('auto-resume of a gone session says so and starts fresh; the entry is marked gone', async () => {
     const p = project()
     recordSession(p, { id: 'vanished', started: 1, lastActive: 1, label: 'old' })
-    expect(await openProject(p)).toBeNull()
-    await until(() => currentSession()?.resumeId === undefined && !!currentSession()?.alive)
-    const s = currentSession()!
+    expect(await sessionManager.openProject(p)).toBeNull()
+    await until(() => sessionManager.currentSession()?.resumeId === undefined && !!sessionManager.currentSession()?.alive)
+    const s = sessionManager.currentSession()!
     expect(s.items.map(i => (i as any).text)).toEqual([GONE_TEXT])
     expect(loadSessions(p)[0]!.gone).toBe(true)
-    expect(resumeSession('vanished')).toBe(GONE_TEXT)
+    expect(sessionManager.resumeSession('vanished')).toBe(GONE_TEXT)
     s.prompt('hello there')
-    await until(() => !s.busy && sessionList().length === 2)
-    expect(sessionList()[0]!.label).toBe('hello there')
+    await until(() => !s.busy && sessionManager.sessionList().length === 2)
+    expect(sessionManager.sessionList()[0]!.label).toBe('hello there')
   })
 
   it('resume and new session are refused while busy, then work when idle', async () => {
     const p = project()
-    await openProject(p)
-    const a = currentSession()!
+    await sessionManager.openProject(p)
+    const a = sessionManager.currentSession()!
     a.prompt('first one')
-    await until(() => !a.busy && sessionList().length === 1)
-    expect(newSession()).toBeNull()
-    const b = currentSession()!
+    await until(() => !a.busy && sessionManager.sessionList().length === 1)
+    expect(sessionManager.newSession()).toBeNull()
+    const b = sessionManager.currentSession()!
     expect(b).not.toBe(a)
     expect(b.items).toEqual([])
     b.prompt('write hello.txt')
     await until(() => b.cards.length > 0)
-    expect(sessionList()).toHaveLength(2)
-    expect(resumeSession(a.sessionId)).toMatch(/still working/)
-    expect(newSession()).toMatch(/still working/)
+    expect(sessionManager.sessionList()).toHaveLength(2)
+    expect(sessionManager.resumeSession(a.sessionId)).toMatch(/still working/)
+    expect(sessionManager.newSession()).toMatch(/still working/)
     b.answerPermission(b.cards[0]!.id, false)
     await until(() => !b.busy)
-    expect(resumeSession('not-listed')).toBe('That session is not in this project.')
-    expect(resumeSession(a.sessionId)).toBeNull()
-    const c = currentSession()!
+    expect(sessionManager.resumeSession('not-listed')).toBe('That session is not in this project.')
+    expect(sessionManager.resumeSession(a.sessionId)).toBeNull()
+    const c = sessionManager.currentSession()!
     expect(c.resumeId).toBe(a.sessionId)
     expect((c.items[0] as any).text).toBe('first one')
     // Review 5: the one already showing is kept, and the phone still gets a hello.
     const got: any[] = []
     hub.add({ id: 'test-peer', send: (d: string) => got.push(JSON.parse(d)) })
     try {
-      expect(resumeSession(a.sessionId)).toBeNull()
-      expect(currentSession()).toBe(c)
+      expect(sessionManager.resumeSession(a.sessionId)).toBeNull()
+      expect(sessionManager.currentSession()).toBe(c)
       expect(got.some(m => m.t === 'hello' && m.sessionId === a.sessionId)).toBe(true)
     } finally { hub.remove('test-peer') }
   })
 
   it('review 1: a resumed session whose reply mentions "No conversation found" stays good', async () => {
     const p = project()
-    await openProject(p)
-    const a = currentSession()!
+    await sessionManager.openProject(p)
+    const a = sessionManager.currentSession()!
     a.prompt('first one')
-    await until(() => !a.busy && sessionList().length === 1)
+    await until(() => !a.busy && sessionManager.sessionList().length === 1)
     const id = a.sessionId!
-    stopAll()
-    await openProject(p)
-    const r = currentSession()!
+    await sessionManager.stopAll()
+    await sessionManager.openProject(p)
+    const r = sessionManager.currentSession()!
     await until(() => !r.starting)
     r.prompt('noconv')
     await until(() => !r.busy)
@@ -199,65 +199,65 @@ describe('sessions: record, auto-resume, resume, new (E01-REQ-17/18)', () => {
   it('review 2: viewing or stopping a session does not make it the newest', async () => {
     const p = project()
     recordSession(p, { id: 'other', started: 1, lastActive: 1, label: 'other' })
-    await openProject(p) // resumes "other": the fake does not know it, so it is gone and a fresh one starts
-    await until(() => !!currentSession()?.alive && !currentSession()!.resumeId)
-    const a = currentSession()!
+    await sessionManager.openProject(p) // resumes "other": the fake does not know it, so it is gone and a fresh one starts
+    await until(() => !!sessionManager.currentSession()?.alive && !sessionManager.currentSession()!.resumeId)
+    const a = sessionManager.currentSession()!
     a.prompt('first one')
-    await until(() => !a.busy && sessionList().length === 2)
+    await until(() => !a.busy && sessionManager.sessionList().length === 2)
     const before = loadSessions(p).find(e => e.id === a.sessionId)!.lastActive
-    stopAll()
-    await openProject(p)
-    const r = currentSession()!
+    await sessionManager.stopAll()
+    await sessionManager.openProject(p)
+    const r = sessionManager.currentSession()!
     await until(() => !r.starting)
-    stopAll()
+    await sessionManager.stopAll()
     await new Promise(res => setTimeout(res, 100))
     expect(loadSessions(p).find(e => e.id === a.sessionId)!.lastActive).toBe(before)
   })
 
   it('review 3: Start again after a crash resumes the same session with its chat', async () => {
     const p = project()
-    await openProject(p)
-    const a = currentSession()!
+    await sessionManager.openProject(p)
+    const a = sessionManager.currentSession()!
     a.prompt('banana')
-    await until(() => !a.busy && sessionList().length === 1)
+    await until(() => !a.busy && sessionManager.sessionList().length === 1)
     a.prompt('crash please')
     await until(() => a.ended)
-    expect(restartSession()).toBeNull()
-    const b = currentSession()!
+    expect(sessionManager.restartSession()).toBeNull()
+    const b = sessionManager.currentSession()!
     expect(b.resumeId).toBe(a.sessionId)
     expect(b.items.map(i => i.k)).toEqual(['user', 'agent', 'user', 'agent', 'error'])
     await until(() => !b.starting)
     b.prompt('what did I ask before?')
     await until(() => !b.busy)
     expect((b.items.at(-1) as any).text).toBe('You asked: banana')
-    expect(sessionList()).toHaveLength(1)
+    expect(sessionManager.sessionList()).toHaveLength(1)
   })
 
   it('review 6: a new id mid-run is a new entry that starts at that prompt', async () => {
     const p = project()
-    await openProject(p)
-    const a = currentSession()!
+    await sessionManager.openProject(p)
+    const a = sessionManager.currentSession()!
     a.prompt('banana')
-    await until(() => !a.busy && sessionList().length === 1)
+    await until(() => !a.busy && sessionManager.sessionList().length === 1)
     const first = a.sessionId!
     a.prompt('/clear')
-    await until(() => !a.busy && sessionList().length === 2)
+    await until(() => !a.busy && sessionManager.sessionList().length === 2)
     const second = a.sessionId!
     expect(second).not.toBe(first)
-    expect(sessionList().find(e => e.id === second)!.label).toBe('/clear')
+    expect(sessionManager.sessionList().find(e => e.id === second)!.label).toBe('/clear')
     expect(loadTranscript(first).map(i => i.text)).toEqual(['banana', 'ok'])
     await until(() => loadTranscript(second).length === 2)
     expect(loadTranscript(second)[0]).toMatchObject({ k: 'user', text: '/clear' })
   })
 
   it('review 9: no transcript file for a session that never got into the list', async () => {
-    await openProject(project())
-    const a = currentSession()!
+    await sessionManager.openProject(project())
+    const a = sessionManager.currentSession()!
     a.prompt('question please') // the fake reports no id for this turn
     await until(() => a.cards.length > 0)
     a.answerQuestion(a.cards[0]!.id, { 'Which colour?': 'Red' })
     await until(() => !a.busy)
-    stopAll()
+    await sessionManager.stopAll()
     const dir = join(process.env.OMNOD_STATE_DIR!, 'transcripts')
     expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([])
   })
@@ -269,8 +269,8 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
     const out = join(mkdtempSync(join(tmpdir(), 'omnod-args-')), 'args.json')
     process.env.FAKE_CLAUDE_ARGS_OUT = out
     try {
-      await openProject(p)
-      const s = currentSession()!
+      await sessionManager.openProject(p)
+      const s = sessionManager.currentSession()!
       await until(() => s.models.length > 0)
       s.setModel('haiku')
       s.setMode('acceptEdits')
@@ -284,8 +284,8 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
       expect(loadAgentSettings('claude')).toMatchObject({ model: 'haiku', mode: 'acceptEdits' })
       expect(JSON.stringify(loadAgentSettings('claude'))).not.toMatch(/allow/i)
 
-      expect(newSession()).toBeNull()
-      const n = currentSession()!
+      expect(sessionManager.newSession()).toBeNull()
+      const n = sessionManager.currentSession()!
       expect(n.allowAll).toBe(false)
       expect(n.model).toBe('haiku')
       expect(n.mode).toBe('acceptEdits')
@@ -298,8 +298,8 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
   })
 
   it('review 7: picking the default model saves no model; an unsafe saved model is ignored', async () => {
-    await openProject(project())
-    const s = currentSession()!
+    await sessionManager.openProject(project())
+    const s = sessionManager.currentSession()!
     await until(() => s.models.length > 0)
     s.setModel('haiku')
     await until(() => loadAgentSettings('claude').model === 'haiku')
@@ -308,23 +308,23 @@ describe('remembered model and mode (the user, 2026-12-11)', () => {
     await until(() => loadAgentSettings('claude').model === undefined)
     saveAgentSettings('claude', { model: '--dangerously-skip-permissions', models: undefined })
     expect(claudeArgs({ model: '--dangerously-skip-permissions' })).toEqual(CLAUDE_ARGS)
-    expect(newSession()).toBeNull()
-    expect(currentSession()!.model).toBeNull()
+    expect(sessionManager.newSession()).toBeNull()
+    expect(sessionManager.currentSession()!.model).toBeNull()
     expect(loadAgentSettings('claude').model).toBeUndefined()
   })
 
   it('an unoffered saved mode falls back to auto; a model the agent dropped is forgotten', async () => {
     saveAgentSettings('claude', { mode: 'bypassPermissions', model: 'gone-model' })
-    await openProject(project())
-    const s = currentSession()!
+    await sessionManager.openProject(project())
+    const s = sessionManager.currentSession()!
     expect(s.mode).toBe('auto')
     await until(() => s.models.length > 0)
     expect(s.model).toBeNull()
     await until(() => loadAgentSettings('claude').model === undefined)
     // Next time the cached list catches it before spawning.
     saveAgentSettings('claude', { model: 'gone-model' })
-    expect(newSession()).toBeNull()
-    expect(currentSession()!.model).toBeNull()
+    expect(sessionManager.newSession()).toBeNull()
+    expect(sessionManager.currentSession()!.model).toBeNull()
     expect(loadAgentSettings('claude').model).toBeUndefined()
   })
 })

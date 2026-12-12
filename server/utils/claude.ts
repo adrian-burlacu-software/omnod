@@ -2,8 +2,9 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
+import type { AgentState } from '../../shared/wire'
 
-export type AgentState = 'ready' | 'signed-out' | 'not-found' | 'unknown'
+export type { AgentState }
 
 function isExecutable(p: string): boolean {
   try {

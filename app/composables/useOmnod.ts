@@ -1,83 +1,24 @@
 // The WebSocket client: reconnects by itself and holds the reactive state the Chat surface renders.
 import { reactive, readonly, shallowReactive } from 'vue'
+import type { AgentState as ServerAgentState, Card, ChangesState, ChangeSnapshot, ChunkRange, DiffMessage, Item, NodResult, ReadMessage, SaveResult, SearchHit, SessionEntry, SessionInfo, TreeEntry } from '../../shared/wire'
+
+// The messages' types are the server's own (shared/wire.ts); the phone's names for a few of them.
+export type { AgentCommand, AgentModel, Card, ChangedFile, ChunkRange, Item, Question, QuestionOption, SearchHit, SessionEntry, SessionInfo, StepTool, TreeEntry } from '../../shared/wire'
 
 /** 'checking' is the page's own state until the server's first hello. */
-export type AgentState = 'ready' | 'signed-out' | 'not-found' | 'unknown' | 'checking'
-export interface QuestionOption { label: string, description?: string }
-export interface Question { question: string, header?: string, options: QuestionOption[], multiSelect?: boolean }
-/** A tool step's whole call: input text, then the output once it came (`running` until then). */
-export interface StepTool { name: string, input: string, output?: string, error?: boolean, cut?: boolean, running?: boolean }
-export type Item =
-  | { k: 'user', id: number, text: string, files?: string[] }
-  | { k: 'agent', id: number, text: string }
-  | { k: 'step', id: number, text: string, tool?: StepTool }
-  | { k: 'note', id: number, text: string, tone?: 'error' }
-  | { k: 'stopped', id: number }
-  | { k: 'error', id: number, title: string, detail: string }
-  | { k: 'ended', id: number }
-  /**
-   * `live`: its turn runs, the counts come from the Changes list; then `add`/`del` are frozen in.
-   * `at`: the git objects of that moment (story 2.4); tapping the card shows them as the then-diff.
-   */
-  | { k: 'change', id: number, path: string, add?: number, del?: number, binary?: boolean, added?: boolean, live?: boolean, at?: ChangeMoment }
+export type AgentState = ServerAgentState | 'checking'
 /** A change card's moment: git object ids of the staged and the working text it counted. */
-export interface ChangeMoment { staged?: string, working?: string }
+export type ChangeMoment = ChangeSnapshot
 /** Two moments are the same card's (null: the live diff). */
 export const sameMoment = (a: ChangeMoment | null | undefined, b: ChangeMoment | null | undefined) =>
   !!a === !!b && (a?.staged ?? '') === (b?.staged ?? '') && (a?.working ?? '') === (b?.working ?? '')
-export type Card =
-  | { id: string, kind: 'permission', tool: string, summary: string, plan?: string }
-  | { id: string, kind: 'question', questions: Question[] }
 
-export interface AgentCommand { name: string, description: string, argumentHint: string }
-export interface AgentModel { value: string, displayName: string, description: string }
-export interface SessionInfo {
-  mode: string
-  model: string | null
-  activeModel: string | null
-  allowAll: boolean
-  /** a resumed session the agent has not answered yet */
-  starting?: boolean
-  commands: AgentCommand[]
-  models: AgentModel[]
-}
-
-/** A session Omnod started in this project (E01-REQ-17). Times are ms since the epoch. */
-export interface SessionEntry { id: string, started: number, lastActive: number, label: string, gone?: boolean }
-
-/** A file whose working copy differs from git's staged copy (E02-REQ-01). */
-export interface ChangedFile {
-  path: string
-  /** `added`: new and untracked */
-  status: 'modified' | 'added' | 'deleted'
-  add: number
-  del: number
-  /** binary or too large: no counts, no diff */
-  binary?: boolean
-  /** it changed at the last poll */
-  changing?: boolean
-  /** the user's own hand edit that could not be staged on its own (story 3.3) */
-  yours?: boolean
-}
 /** `repo: false`: the project is not a git repository. `tooMany`: too many changes to list. */
-export interface Changes { repo: boolean, files: ChangedFile[], tooMany?: boolean }
-/** One entry of a project folder (E03-REQ-01). `link-out`: a link out of the project, never opened. */
-export interface TreeEntry { name: string, kind: 'dir' | 'file' | 'link-out' }
+export type Changes = ChangesState
 /** A folder's listing, or why it has none ("Can't read this folder"). */
 export type Listing = { entries: TreeEntry[] } | { error: string }
 /** The open file of the file view (E03-REQ-02): its text, or why there is none. */
-export interface OpenFile {
-  path: string
-  text: string | null
-  binary?: boolean
-  deleted?: boolean
-  note?: string
-  /** story 3.3: the hash of the bytes read (a save's base) and the line ending; absent: read-only */
-  hash?: string
-  eol?: 'lf' | 'crlf'
-  /** shown but not editable, and why ("Mixed line endings: read-only here") */
-  readonly?: string
-}
+export type OpenFile = Omit<ReadMessage, 't'>
 /** The base of a file that is gone (Keep mine over a deletion): the server writes it back. */
 export const NO_FILE = 'none'
 /**
@@ -102,9 +43,7 @@ export interface Draft {
 }
 /** A draft with edits not saved yet. */
 export const isDirty = (d: Draft | undefined | null) => !!d && d.text !== d.original
-export interface SaveReply { ok: boolean, message?: string, hash?: string, conflict?: { text: string | null, hash: string }, deleted?: boolean, yours?: boolean }
-/** One matching line of a text search (E03-REQ-05): 1-based `line`, the line cut around the match. */
-export interface SearchHit { path: string, line: number, text: string }
+export type SaveReply = SaveResult
 /**
  * Find (story 3.2), kept while the sheets are closed, cleared with the project. `nameQuery`: the
  * Files sheet's name box. `query`: the Search sheet's box. `files`: the project's file list for
@@ -148,28 +87,11 @@ function savedFindOptions() {
   return { ...savedOptions(FIND_OPTIONS_KEY), nameRegex: n.regex, nameMatchCase: n.matchCase }
 }
 
-/** One file's staged and working copies, for the diff view. */
-export interface Diff {
-  path: string
-  status: ChangedFile['status'] | 'clean'
-  staged: string | null
-  working: string | null
-  binary?: boolean
-  /** no diff to show, and why ("Not a git repository") */
-  note?: string
-  /** INV-4: echoed with every nod, so the server can refuse when the file moved on */
-  stagedHash?: string
-  workingHash?: string
-  /** a change card's moment (story 2.4): read-only history, no nods */
-  then?: boolean
-  /** with `then`: that moment is the same as now, so the live diff (with its nod bar) takes its place */
-  current?: boolean
-}
+/** One file's staged and working copies, for the diff view (`binary` always set: the page's own). */
+export type Diff = Omit<DiffMessage, 't' | 'at' | 'binary'> & { binary?: boolean }
 
-/** One change as the diff view has it (a `@codemirror/merge` chunk's ranges). */
-export interface ChunkRange { fromA: number, toA: number, fromB: number, toB: number }
 export interface Nod { scope: 'file' | 'change', verdict: 'accept' | 'reject', index?: number, chunk?: ChunkRange }
-export interface NodReply { ok: boolean, message?: string, stale?: boolean, undo?: { token: string, what: string } }
+export type NodReply = NodResult
 
 interface State {
   connected: boolean

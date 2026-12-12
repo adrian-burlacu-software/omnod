@@ -14,26 +14,12 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { changeWatcher, MAX_DIFF_BYTES, readStaged, sha1 } from './changes'
 import { gitWrite, indexEntry, OUTSIDE, pathInside } from './git'
+import type { Eol, SaveResult } from '../../shared/wire'
+
+export type { Eol, SaveResult }
 
 /** The base of a file that is not there (a save over a deleted file: Keep mine). */
 export const NO_FILE = 'none'
-export type Eol = 'lf' | 'crlf'
-
-export interface SaveResult {
-  ok: boolean
-  /** the saved bytes' hash: the next save's base */
-  hash?: string
-  /** refused: the file changed since `base`. `text` is the disk's version (null: binary or too large) */
-  conflict?: { text: string | null, hash: string }
-  /** refused: the file is gone since `base` */
-  deleted?: true
-  message?: string
-  /** saved, but the edit could not be staged on its own: it stays in Changes, tagged "yours" */
-  yours?: true
-  /** saved, but the bytes were already those: nothing written, nothing for the agent to hear */
-  changed?: false
-}
-
 /** What a write left behind, for staging the user's own edit. */
 interface Written { result: SaveResult, before?: Buffer, after?: Buffer, real?: string }
 

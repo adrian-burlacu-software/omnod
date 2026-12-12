@@ -1,22 +1,18 @@
 // Omnod's own small record, in ~/.local/state/omnod/ (E01-REQ-17): the sessions it started per
 // project, a copy of what each chat showed, and the agent settings the user picked.
 // INV-6: nothing here ever reads Claude Code's own files; only ids Omnod saw on stdout are kept.
-// Every file is written atomically (temp file, then rename) with mode 0600. A missing or corrupt
-// file reads as empty, never as a crash; a failed write returns false and the caller carries on.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+// Every file is written atomically (temp file, then rename) with mode 0600, off the event loop: a
+// long chat's saves never stall the server. Per file at most one write is in flight; a newer save
+// waiting behind it replaces an older one (the newest content wins), and reads see the newest
+// content at once. `flushStore()` waits for every write (shutdown, tests). A missing or corrupt file
+// reads as empty, never as a crash; a failed write resolves false and the caller carries on.
+import { readFileSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { SessionEntry } from '../../shared/wire'
 
-export interface SessionEntry {
-  id: string
-  /** ms since the epoch */
-  started: number
-  lastActive: number
-  /** the first user prompt, first line, about 60 characters */
-  label: string
-  /** the agent no longer has it ("This session can't be resumed") */
-  gone?: boolean
-}
+export type { SessionEntry }
 
 /** Per agent: what the user last picked and the CLI confirmed (INV-2: never allow all). */
 export interface AgentSettings {
@@ -40,21 +36,98 @@ export function stateDir(): string {
 export const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(id)
 
 let tmpSeq = 0
-function writeAtomic(file: string, data: string): boolean {
+async function writeAtomic(file: string, data: string): Promise<boolean> {
   const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`
   try {
-    mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 })
-    writeFileSync(tmp, data, { mode: 0o600 })
-    renameSync(tmp, file)
+    await mkdir(join(file, '..'), { recursive: true, mode: 0o700 })
+    await writeFile(tmp, data, { mode: 0o600 })
+    await rename(tmp, file)
     return true
   } catch {
-    try { rmSync(tmp, { force: true }) } catch { /* nothing to clean */ }
+    try { await rm(tmp, { force: true }) } catch { /* nothing to clean */ }
     return false
   }
 }
 
+async function removeFile(file: string): Promise<boolean> {
+  try { await rm(file, { force: true }); return true } catch { return false }
+}
+
+/**
+ * What a write puts in the file: built only when needed (a read, or its write starting), at most
+ * once, so a save replaced while it waits never builds its content. null: the file is removed.
+ */
+type Content = () => string | null
+function content(data: string | null | (() => string)): Content {
+  if (typeof data !== 'function') return () => data
+  let built: string | undefined
+  return () => (built ??= data())
+}
+
+/**
+ * One file's writes. `latest`: the newest content asked for, which reads see until it is on disk.
+ * `next`: the write waiting behind the one in flight, if any; a newer save replaces its content
+ * and joins its waiters. `idle` settles once nothing is left to write.
+ */
+interface Slot {
+  latest: Content
+  next: { data: Content, waiters: ((ok: boolean) => void)[] } | null
+  idle: Promise<void>
+}
+const slots = new Map<string, Slot>()
+
+/**
+ * Queues content for `file` (null: remove the file; a function: built when its write starts);
+ * resolves once it, or newer content, is written.
+ */
+function enqueue(file: string, raw: string | null | (() => string)): Promise<boolean> {
+  const data = content(raw)
+  const fresh = !slots.has(file)
+  const slot: Slot = slots.get(file) ?? { latest: data, next: null, idle: Promise.resolve() }
+  slots.set(file, slot)
+  slot.latest = data
+  const done = new Promise<boolean>((resolve) => {
+    if (slot.next) { slot.next.data = data; slot.next.waiters.push(resolve) }
+    else slot.next = { data, waiters: [resolve] }
+  })
+  if (fresh) slot.idle = pump(file, slot)
+  return done
+}
+
+async function pump(file: string, slot: Slot) {
+  while (slot.next) {
+    const job = slot.next
+    slot.next = null
+    let ok = false
+    try {
+      const data = job.data()
+      ok = data === null ? await removeFile(file) : await writeAtomic(file, data)
+    } catch { /* the content could not be built: nothing written */ }
+    for (const w of job.waiters) w(ok)
+  }
+  // Written: the disk has the newest content. Failed: it keeps what it had, and so do reads.
+  slots.delete(file)
+}
+
+/**
+ * Waits until every queued write is on disk (or has failed), including writes queued by callers
+ * reacting to one that just finished.
+ */
+export async function flushStore(): Promise<void> {
+  do {
+    await Promise.all([...slots.values()].map(s => s.idle))
+    await new Promise(r => setImmediate(r))
+  } while (slots.size)
+}
+
+/** Waits until `file` has no write queued or in flight. */
+async function settled(file: string): Promise<void> {
+  while (slots.has(file)) await slots.get(file)!.idle
+}
+
 function readJson(file: string): unknown {
-  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
+  const slot = slots.get(file)
+  try { return JSON.parse(slot ? slot.latest() ?? '' : readFileSync(file, 'utf8')) } catch { return null }
 }
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -71,8 +144,8 @@ function cleanEntry(e: unknown): SessionEntry | null {
   return out
 }
 
-function readSessions(): SessionsFile {
-  const raw = readJson(join(stateDir(), 'sessions.json'))
+function readSessions(file = join(stateDir(), 'sessions.json')): SessionsFile {
+  const raw = readJson(file)
   const out: SessionsFile = {}
   if (!isObj(raw) || !isObj(raw.projects)) return out
   for (const [path, list] of Object.entries(raw.projects)) {
@@ -83,8 +156,8 @@ function readSessions(): SessionsFile {
   return out
 }
 
-function writeSessions(data: SessionsFile): boolean {
-  return writeAtomic(join(stateDir(), 'sessions.json'), JSON.stringify({ version: 1, projects: data }))
+function writeSessions(data: SessionsFile): Promise<boolean> {
+  return enqueue(join(stateDir(), 'sessions.json'), JSON.stringify({ version: 1, projects: data }))
 }
 
 const newestFirst = (a: SessionEntry, b: SessionEntry) => b.lastActive - a.lastActive
@@ -95,51 +168,60 @@ export function loadSessions(project: string): SessionEntry[] {
 }
 
 /** Adds or replaces an entry; keeps the newest 50 per project and drops the others' transcripts. */
-export function recordSession(project: string, entry: SessionEntry): boolean {
+export function recordSession(project: string, entry: SessionEntry): Promise<boolean> {
   const clean = cleanEntry(entry)
-  if (!clean) return false
+  if (!clean) return Promise.resolve(false)
   const data = readSessions()
   const list = (data[project] ?? []).filter(e => e.id !== clean.id)
   list.push(clean)
   list.sort(newestFirst)
   const dropped = list.splice(MAX_SESSIONS_PER_PROJECT)
   data[project] = list
-  const ok = writeSessions(data)
-  if (ok) for (const d of dropped) removeTranscript(d.id)
-  return ok
+  return writeSessions(data).then((ok) => {
+    if (ok) for (const d of dropped) void removeTranscript(d.id)
+    return ok
+  })
 }
 
-function update(id: string, change: (e: SessionEntry) => void): boolean {
-  if (!validId(id)) return false
+/**
+ * Whether the entry is in sessions.json on disk once every queued write to it has landed: a failed
+ * write may have been followed by one that put it there.
+ */
+export async function sessionOnDisk(id: string): Promise<boolean> {
+  const file = join(stateDir(), 'sessions.json')
+  await settled(file)
+  return Object.values(readSessions(file)).some(list => list.some(e => e.id === id))
+}
+
+function update(id: string, change: (e: SessionEntry) => void): Promise<boolean> {
+  if (!validId(id)) return Promise.resolve(false)
   const data = readSessions()
   let found = false
   for (const list of Object.values(data)) for (const e of list) if (e.id === id) { change(e); found = true }
-  return found && writeSessions(data)
+  return found ? writeSessions(data) : Promise.resolve(false)
 }
 
 /** The session was active now. */
-export function touch(id: string, at = Date.now()): boolean {
+export function touch(id: string, at = Date.now()): Promise<boolean> {
   return update(id, (e) => { e.lastActive = Math.max(e.lastActive, at) })
 }
 
 /** The agent no longer has this session. */
-export function markGone(id: string): boolean {
+export function markGone(id: string): Promise<boolean> {
   return update(id, (e) => { e.gone = true })
-}
-
-/** Sets the label if the entry has none yet. */
-export function labelSession(id: string, label: string): boolean {
-  return update(id, (e) => { if (!e.label) e.label = label })
 }
 
 // ---- transcripts/<id>.json: { version: 1, items: [...] } ----
 
 const transcriptFile = (id: string) => join(stateDir(), 'transcripts', `${id}.json`)
 
-/** Saves the chat's items (oldest dropped past 2,000). */
-export function saveTranscript(id: string, items: readonly unknown[]): boolean {
-  if (!validId(id)) return false
-  return writeAtomic(transcriptFile(id), JSON.stringify({ version: 1, items: items.slice(-MAX_TRANSCRIPT_ITEMS) }))
+/**
+ * Saves the chat's items (oldest dropped past 2,000). A function is called only when the write
+ * starts (or the transcript is read first), so a save replaced by a newer one costs nothing.
+ */
+export function saveTranscript(id: string, items: readonly unknown[] | (() => readonly unknown[])): Promise<boolean> {
+  if (!validId(id)) return Promise.resolve(false)
+  return enqueue(transcriptFile(id), () => JSON.stringify({ version: 1, items: (typeof items === 'function' ? items() : items).slice(-MAX_TRANSCRIPT_ITEMS) }))
 }
 
 /** The saved items, unchecked beyond being objects (the caller vets each kind); [] if none. */
@@ -150,9 +232,9 @@ export function loadTranscript(id: string): Record<string, unknown>[] {
   return raw.items.filter(isObj).slice(-MAX_TRANSCRIPT_ITEMS)
 }
 
-function removeTranscript(id: string) {
-  if (!validId(id)) return
-  try { rmSync(transcriptFile(id), { force: true }) } catch { /* already gone */ }
+function removeTranscript(id: string): Promise<boolean> {
+  if (!validId(id)) return Promise.resolve(false)
+  return enqueue(transcriptFile(id), null)
 }
 
 // ---- settings.json: { version: 1, agents: { [agent]: AgentSettings } } ----
@@ -177,7 +259,7 @@ export function loadAgentSettings(agent: string): AgentSettings {
 }
 
 /** Merges a change into the agent's settings; `undefined` values remove the key. */
-export function saveAgentSettings(agent: string, change: Partial<Record<keyof AgentSettings, unknown>>): boolean {
+export function saveAgentSettings(agent: string, change: Partial<Record<keyof AgentSettings, unknown>>): Promise<boolean> {
   const all = readSettings()
   const cur: Record<string, unknown> = { ...all[agent] }
   for (const [k, v] of Object.entries(change)) {
@@ -185,5 +267,5 @@ export function saveAgentSettings(agent: string, change: Partial<Record<keyof Ag
     else cur[k] = v
   }
   all[agent] = cur as AgentSettings
-  return writeAtomic(join(stateDir(), 'settings.json'), JSON.stringify({ version: 1, agents: all }))
+  return enqueue(join(stateDir(), 'settings.json'), JSON.stringify({ version: 1, agents: all }))
 }

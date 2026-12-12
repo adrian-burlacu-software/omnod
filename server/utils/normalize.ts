@@ -1,11 +1,8 @@
 // Maps raw Claude Code stream-json lines to small UI events. Pure: no I/O, no state.
 import { looksSignedOut } from './claude'
+import type { QuestionOption, Question, AgentCommand, AgentModel } from '../../shared/wire'
 
-export interface QuestionOption { label: string, description?: string }
-export interface Question { question: string, header?: string, options: QuestionOption[], multiSelect?: boolean }
-
-export interface AgentCommand { name: string, description: string, argumentHint: string }
-export interface AgentModel { value: string, displayName: string, description: string }
+export type { QuestionOption, Question, AgentCommand, AgentModel }
 
 export type UiEvent =
   | { type: 'init', sessionId?: string, model?: string, mode?: string }

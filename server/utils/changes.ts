@@ -12,58 +12,13 @@ import { join, sep } from 'node:path'
 import { gitBuffer, gitPrefix, gitWrite, indexEntry, isOid, pathInside, splitNul, vetSnapshot, type ChangeSnapshot, type IndexEntry } from './git'
 import { hub, type HubPeer } from './hub'
 import { nameOrder, treeOrder } from '../../shared/order'
+import type { ChangeStatus, ChangedFile, ChangesState, DiffMessage } from '../../shared/wire'
+
+export type { ChangeStatus, ChangedFile, ChangesState, DiffMessage }
 
 export const POLL_MS = 1500
 /** Bigger files, and files with a NUL byte, are listed without a diff. */
 export const MAX_DIFF_BYTES = 512 * 1024
-
-/** `added`: a new file git does not track yet. `deleted`: the working file is gone. */
-export type ChangeStatus = 'modified' | 'added' | 'deleted'
-
-export interface ChangedFile {
-  path: string
-  status: ChangeStatus
-  add: number
-  del: number
-  /** binary or over MAX_DIFF_BYTES: no counts, no diff */
-  binary?: true
-  /** it changed at the last poll */
-  changing?: true
-  /** the user's own hand edit that could not be staged on its own (story 3.3): tagged "yours" */
-  yours?: true
-}
-
-/**
- * What the phone's Changes sheet shows. `repo: false`: the project is not in a git repository.
- * `tooMany`: git's status was over the cap (GIT_MAX_OUTPUT), so nothing is listed.
- */
-export interface ChangesState { repo: boolean, files: ChangedFile[], tooMany?: true }
-
-export interface DiffMessage {
-  t: 'diff'
-  path: string
-  status: ChangeStatus | 'clean'
-  /** git's staged copy ('' for a new file); null with `binary` */
-  staged: string | null
-  /** the working file; null when it is deleted, or with `binary` */
-  working: string | null
-  binary?: true
-  /** no diff to show, and why ("Not a git repository") */
-  note?: string
-  /**
-   * INV-4: what the phone was shown, echoed back with every nod: the index entry (`mode:oid`, or
-   * `none`) and the working file (see hashWorking). Absent with `note`.
-   */
-  stagedHash?: string
-  workingHash?: string
-  /** a change card's moment (story 2.4): read-only history, never nodded, never resent */
-  then?: true
-  /** with `then`: the moment's ids, echoed so the phone shows only the moment it asked for */
-  at?: ChangeSnapshot
-  /** with `then`: the moment is the same as now (index entry and working file), so the phone opens the live diff */
-  current?: true
-}
-
 
 /** One scanned file with its signature: status, counts, size and mtime. */
 export interface ScannedFile extends ChangedFile {

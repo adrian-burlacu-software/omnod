@@ -5,6 +5,9 @@
 // never a commit, `HEAD`, a branch or a remote.
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
+import type { ChangeSnapshot } from '../../shared/wire'
+
+export type { ChangeSnapshot }
 
 export const GIT_MAX_OUTPUT = 8 * 1024 * 1024
 
@@ -113,12 +116,6 @@ export async function gitPrefix(root: string): Promise<string | null> {
   const out = await git(root, ['rev-parse', '--show-prefix'])
   return out === null ? null : out.trim()
 }
-
-/**
- * A change card's moment (E02-REQ-13): the git objects of the staged and the working text the
- * card counted. No `staged`: the file was new (empty text); no `working`: it was deleted.
- */
-export interface ChangeSnapshot { staged?: string, working?: string }
 
 /** A git object id as Omnod accepts one: 40 (SHA-1) or 64 (SHA-256) lowercase hex characters. */
 export const isOid = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)
